@@ -1,814 +1,1770 @@
-/**
- * 前端控制台。
- *
- * 不用框架 —— 这个界面是「表格 + 一个盘口 + 一个折线图」，
- * 引 React/Vue 的构建链和运行时成本远超收益。原生 DOM 够用且没有构建步骤。
- *
- * 数据来源：
- *   - REST  /api/*        市场和账户的批量查询
- *   - WS    /ws/market    盘口实时推送（服务端已多路复用）
- *
- * 盘口是**按需订阅**的：只有打开某个市场详情时才订阅它的 token，
- * 避免一上来就把所有 token 都订阅了。
- */
-
-// ───────────────────────────────────────────────────────────── 工具
-
-const $ = (sel) => document.querySelector(sel);
-
-const fmt = {
-  /** 价格。预测市场里 0.005 是有意义的变动，所以精度按量级自适应。 */
-  price(v) {
-    if (v === null || v === undefined || !Number.isFinite(v)) return '—';
-    if (v === 0) return '0';
-    if (v < 0.01) return v.toFixed(4);
-    if (v < 0.1) return v.toFixed(3);
-    return v.toFixed(3);
-  },
-  pct(v, d = 1) {
-    if (v === null || v === undefined || !Number.isFinite(v)) return '—';
-    return (v * 100).toFixed(d) + '%';
-  },
-  money(v, d = 2) {
-    if (v === null || v === undefined || !Number.isFinite(v)) return '—';
-    return v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
-  },
-  signed(v, d = 2) {
-    if (v === null || v === undefined || !Number.isFinite(v)) return '—';
-    return (v >= 0 ? '+' : '') + v.toFixed(d);
-  },
-  compact(v) {
-    if (v === null || v === undefined || !Number.isFinite(v)) return '—';
-    const a = Math.abs(v);
-    if (a >= 1e9) return (v / 1e9).toFixed(2) + 'B';
-    if (a >= 1e6) return (v / 1e6).toFixed(2) + 'M';
-    if (a >= 1e3) return (v / 1e3).toFixed(1) + 'K';
-    return v.toFixed(0);
-  },
-  size(v) {
-    if (v === null || v === undefined || !Number.isFinite(v)) return '—';
-    return Number.parseFloat(v.toFixed(4)).toString();
-  },
-  rel(unixSeconds) {
-    if (!unixSeconds) return '—';
-    const diff = Date.now() / 1000 - unixSeconds;
-    const abs = Math.abs(diff);
-    const future = diff < 0;
-    const units = [[31536000,'y'],[2592000,'mo'],[604800,'w'],[86400,'d'],[3600,'h'],[60,'m']];
-    for (const [s, label] of units) {
-      if (abs >= s) {
-        const n = Math.floor(abs / s);
-        return future ? `in ${n}${label}` : `${n}${label} ago`;
-      }
-    }
-    return future ? 'soon' : 'now';
-  },
-  until(date) {
-    if (!date) return '—';
-    const t = new Date(date).getTime();
-    if (Number.isNaN(t)) return '—';
-    return fmt.rel(t / 1000);
-  },
-  short(addr) {
-    return typeof addr === 'string' && addr.length > 12
-      ? addr.slice(0, 6) + '…' + addr.slice(-4) : addr ?? '—';
-  },
-};
-
-/**
- * 建元素。比 innerHTML 拼字符串安全（不用手动转义用户数据）。
- *
- * 注意 children 里的 null/undefined 会被跳过 —— 这样调用方可以写
- * `cond ? el(...) : null` 这种条件式，不必先过滤。
- */
-function el(tag, attrs = {}, children = []) {
+const $ = (s) => document.querySelector(s);
+const all = (s) => [...document.querySelectorAll(s)];
+function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
-    if (k === 'class') node.className = v;
-    else if (k === 'text') node.textContent = v;
-    else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
-    else if (v !== null && v !== undefined) node.setAttribute(k, v);
+    if (k === "text") node.textContent = v;
+    else if (k === "class") node.className = v;
+    else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+    else if (v !== undefined && v !== null && v !== false)
+      node.setAttribute(k, v === true ? "" : v);
   }
-  node.append(...cleanChildren(children));
+  node.append(
+    ...children
+      .flat(Infinity)
+      .filter((v) => v !== null && v !== undefined && v !== false),
+  );
   return node;
 }
-
-/** 过滤掉 null/undefined，其余转成 Node。 */
-function cleanChildren(children) {
-  const out = [];
-  for (const child of [].concat(children)) {
-    if (child === null || child === undefined || child === false) continue;
-    out.push(child instanceof Node ? child : document.createTextNode(String(child)));
+function set(node, ...children) {
+  node.replaceChildren(
+    ...children
+      .flat(Infinity)
+      .filter((v) => v !== null && v !== undefined && v !== false),
+  );
+}
+function readSaved(key, fallback) {
+  try {
+    return JSON.parse(localStorage.getItem(key)) ?? fallback;
+  } catch {
+    return fallback;
   }
-  return out;
 }
-
-/**
- * 替换子节点。
- *
- * ⚠️ 不能直接用原生 replaceChildren —— 它会把 `null` **转成字符串 "null"**
- * 插进 DOM，而不是跳过。而我们的代码里到处是
- * `cond ? el(...) : null` 这种条件式，所以必须统一走这个包装。
- * （这个 bug 实际发生过：meta 行里凭空出现了一个 "null"。）
- */
-function setChildren(parent, ...children) {
-  parent.replaceChildren(...cleanChildren(children));
+function save(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    toast("浏览器存储不可用，本次收藏无法持久保存");
+  }
 }
-
-async function api(path, options) {
-  const res = await fetch(path, options);
-  const text = await res.text();
-  let body;
-  try { body = text ? JSON.parse(text) : null; } catch { body = text; }
-  if (!res.ok) throw new Error(body?.error ?? `HTTP ${res.status}`);
-  return body;
-}
-
-// ───────────────────────────────────────────────────────────── 状态
-
-const state = {
-  config: null,
-  events: [],
-  positions: [],
-  /** tokenId → 最新盘口（WS 推送） */
-  books: new Map(),
-  /** 当前详情页展示的市场 */
-  current: null,
-  currentTokenId: null,
-  ws: null,
-  wsState: 'dead',
-  /** 已渲染的盘口行，用于做闪动动画 */
-  bookRows: new Map(),
+const number = (v, d = 2) =>
+  Number.isFinite(Number(v)) && v !== null && v !== undefined
+    ? Number(v).toLocaleString("zh-CN", {
+        maximumFractionDigits: d,
+        minimumFractionDigits: 0,
+      })
+    : "--";
+const money = (v) => "$" + number(v);
+const cents = (v) =>
+  v === null || v === undefined || !Number.isFinite(Number(v))
+    ? "--"
+    : number(Number(v) * 100, 2) + "¢";
+const pct = (v) =>
+  v === null || v === undefined || !Number.isFinite(Number(v))
+    ? "--"
+    : number(Number(v) * 100, 1) + "%";
+const compact = (v) => {
+  const n = Number(v);
+  return n >= 1e6
+    ? number(n / 1e6, 2) + "m"
+    : n >= 1e3
+      ? number(n / 1e3, 1) + "k"
+      : number(n);
 };
-
-// ───────────────────────────────────────────────────────────── WebSocket
-
-function connectWs() {
-  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const ws = new WebSocket(`${proto}//${location.host}/ws/market`);
-  state.ws = ws;
-
-  const setDot = (cls) => { $('#conn-dot').className = 'dot ' + cls; };
-  setDot('pending');
-
-  ws.onopen = () => { state.wsState = 'live'; setDot('live'); };
-
-  ws.onclose = () => {
-    state.wsState = 'dead';
-    setDot('dead');
-    // 指数退避重连
-    state.reconnectAttempt = (state.reconnectAttempt ?? 0) + 1;
-    const wait = Math.min(15000, 500 * 2 ** state.reconnectAttempt);
-    setTimeout(connectWs, wait);
-  };
-
-  ws.onerror = () => setDot('dead');
-
-  ws.onmessage = (ev) => {
-    let msg;
-    try { msg = JSON.parse(ev.data); } catch { return; }
-
-    if (msg.type === 'book') {
-      const changed = !state.books.has(msg.tokenId);
-      state.books.set(msg.tokenId, msg.data);
-      if (changed) renderDetailIfMatches(msg.tokenId);
-      else updateBookIfMatches(msg.tokenId);
-      return;
-    }
-
-    if (msg.type === 'price_change' || msg.type === 'best_bid_ask') {
-      const book = state.books.get(msg.tokenId);
-      if (book) {
-        if (msg.bestBid !== undefined) book.bestBid = msg.bestBid;
-        if (msg.bestAsk !== undefined) book.bestAsk = msg.bestAsk;
-        if (book.bestBid !== undefined && book.bestAsk !== undefined) {
-          book.mid = Math.round(((book.bestBid + book.bestAsk) / 2) * 1e6) / 1e6;
-          book.spread = Math.round((book.bestAsk - book.bestBid) * 1e6) / 1e6;
-        }
-      }
-      updateBookIfMatches(msg.tokenId);
-      return;
-    }
-
-    if (msg.type === 'last_trade') {
-      const book = state.books.get(msg.tokenId);
-      if (book) book.lastTradePrice = msg.price;
-      updateBookIfMatches(msg.tokenId);
-      return;
-    }
-
-    if (msg.type === 'tick_size_change') {
-      const book = state.books.get(msg.tokenId);
-      if (book) book.tickSize = msg.newTickSize;
-      updateBookIfMatches(msg.tokenId);
-      return;
-    }
-
-    if (msg.type === 'disconnected') setDot('pending');
-    if (msg.type === 'connected') setDot('live');
-  };
-
-  // 保活：服务端 60 秒超时会断开，30 秒发一次 ping 留有余量
-  const keepalive = setInterval(() => {
-    if (ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: 'ping' }));
-    } else {
-      clearInterval(keepalive);
-    }
-  }, 30000);
-}
-
-/** 告诉服务端订阅哪些 token。 */
-function subscribeTokens(tokenIds) {
-  if (state.ws?.readyState === WebSocket.OPEN) {
-    state.ws.send(JSON.stringify({ type: 'subscribe', tokenIds }));
-  }
-}
-
-// ───────────────────────────────────────────────────────────── 视图切换
-
-function showView(name) {
-  for (const v of document.querySelectorAll('.view')) {
-    v.classList.toggle('active', v.id === `view-${name}`);
-  }
-  for (const t of document.querySelectorAll('.tab')) {
-    t.classList.toggle('active', t.dataset.view === name);
-  }
-}
-
-// ───────────────────────────────────────────────────────────── 市场列表
-
-async function loadMarkets() {
-  const list = $('#markets-list');
-  setChildren(list, el('div', { class: 'loading' }, [el('span', { class: 'spinner' }), '加载中…']));
-
-  const params = new URLSearchParams({
-    limit: '30',
-    order: $('#sort-select').value,
-  });
-  const tag = $('#tag-input').value.trim();
-  if (tag) params.set('tag', tag);
-  if ($('#tradeable-only').checked) params.set('tradeable', '1');
-
+const date = (v) => {
+  const d = new Date(typeof v === "number" ? v * 1000 : v);
+  return Number.isNaN(d.getTime())
+    ? "--"
+    : d.toLocaleString("zh-CN", {
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+};
+function arr(v) {
   try {
-    const events = await api(`/api/markets?${params}`);
-    state.events = events;
-    renderMarkets();
-  } catch (err) {
-    setChildren(list, el('div', { class: 'empty', text: '加载失败：' + err.message }));
+    const a = Array.isArray(v) ? v : JSON.parse(v ?? "[]");
+    return Array.isArray(a) ? a : [];
+  } catch {
+    return [];
   }
 }
-
-function renderMarkets() {
-  const list = $('#markets-list');
-  if (state.events.length === 0) {
-    setChildren(list, el('div', { class: 'empty', text: '没有匹配的市场。' }));
-    return;
-  }
-
-  // 用最大成交量做深度条基准
-  const maxVol = Math.max(...state.events.map(e => Number(e.volume24hr ?? 0)), 1);
-
-  const rows = state.events.map(event => {
-    const vol = Number(event.volume24hr ?? 0);
-    const barWidth = Math.max(2, (vol / maxVol) * 60);
-
-    const header = el('div', { class: 'event-title' }, [
-      el('span', { class: 'volume-bar', style: `width:${barWidth}px` }),
-      event.title,
-    ]);
-
-    const meta = el('div', { class: 'meta' }, [
-      el('span', { text: `24h ${fmt.compact(vol)}` }),
-      el('span', { text: `总量 ${fmt.compact(Number(event.volume ?? 0))}` }),
-      el('span', { text: event.endDate ? `结束 ${fmt.until(event.endDate)}` : '无结束时间' }),
-      event.negRisk ? el('span', { class: 'warn', text: '负风险' }) : null,
-      el('span', { class: 'mono dim', text: event.slug }),
-    ]);
-
-    const markets = (event.markets ?? []).slice(0, 4).map(m => {
-      const outcomes = parseJsonArray(m.outcomes);
-      const tokens = parseJsonArray(m.clobTokenIds);
-      const prices = parseJsonArray(m.outcomePrices);
-
-      const pills = outcomes.map((o, i) =>
-        el('span', { class: 'outcome-pill ' + (o.toLowerCase() === 'yes' ? 'yes' : o.toLowerCase() === 'no' ? 'no' : '') },
-          [`${o} ${fmt.price(Number.parseFloat(prices[i] ?? ''))}`])
-      );
-
-      return el('div', {
-        class: 'market-line',
-        onclick: (e) => { e.stopPropagation(); openMarket(event, m); },
-      }, [
-        el('span', { class: 'market-name', text: m.groupItemTitle || m.question }),
-        ...pills,
-      ]);
-    });
-
-    return el('div', { class: 'event-row', onclick: () => openEvent(event) },
-      [header, meta, el('div', { class: 'event-markets' }, markets)]);
-  });
-
-  setChildren(list, ...rows);
-}
-
-/** Gamma 的 outcomes/clobTokenIds 是双重编码的 JSON 字符串。 */
-function parseJsonArray(v) {
-  if (Array.isArray(v)) return v.map(String);
-  if (typeof v !== 'string' || !v.trim()) return [];
+function safeUrl(v) {
   try {
-    const p = JSON.parse(v);
-    return Array.isArray(p) ? p.map(String) : [];
-  } catch { return []; }
+    const u = new URL(v);
+    return ["https:", "http:"].includes(u.protocol) ? u.href : null;
+  } catch {
+    return null;
+  }
 }
-
-// ───────────────────────────────────────────────────────────── 市场详情
-
-function openEvent(event) {
-  const first = event.markets?.[0];
-  if (first) openMarket(event, first);
+function imageFor(v) {
+  const url = safeUrl(v);
+  return url
+    ? el("img", {
+        class: "market-thumb",
+        src: url,
+        alt: "",
+        loading: "lazy",
+        onerror: (e) => (e.target.hidden = true),
+      })
+    : el("span", { class: "market-thumb", "aria-hidden": "true" });
 }
-
-async function openMarket(event, market) {
-  state.current = { event, market };
-  state.currentTokenId = null;
-
-  showView('detail');
-  $('#detail-empty').hidden = true;
-  $('#detail-body').hidden = false;
-
-  $('#detail-title').textContent = market.question || event.title;
-
-  const outcomes = parseJsonArray(market.outcomes);
-  const tokens = parseJsonArray(market.clobTokenIds);
-  const prices = parseJsonArray(market.outcomePrices);
-
-  setChildren(
-    $('#detail-meta'),
-    el('span', { text: `24h ${fmt.compact(Number(market.volume24hr ?? 0))}` }),
-    el('span', { text: `总量 ${fmt.compact(Number(market.volumeNum ?? market.volume ?? 0))}` }),
-    el('span', { text: `tick ${market.orderPriceMinTickSize ?? '—'}` }),
-    el('span', { text: `最小 ${market.orderMinSize ?? '—'} 股` }),
-    market.negRisk ? el('span', { class: 'warn', text: '负风险市场' }) : null,
-    event.endDate ? el('span', { text: `结束 ${fmt.until(event.endDate)}` }) : null,
+let toastTimer;
+function toast(message) {
+  $("#toast").textContent = message;
+  $("#toast").hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => ($("#toast").hidden = true), 6000);
+}
+function showError(node, error) {
+  set(
+    node,
+    el("div", { class: "error", text: error.message ?? String(error) }),
   );
-
-  // 结果/token 列表，可点击切换盘口
-  const outcomeRows = outcomes.map((o, i) => {
-    const tokenId = tokens[i];
-    return el('tr', {
-      onclick: () => selectToken(tokenId, o),
-      class: tokenId === state.currentTokenId ? 'selected' : '',
-    }, [
-      el('td', { text: o }),
-      el('td', { class: 'num', text: fmt.price(Number.parseFloat(prices[i] ?? '')) }),
-      el('td', { class: 'mono dim', text: tokenId ? tokenId.slice(0, 20) + '…' : '—' }),
-    ]);
-  });
-
-  setChildren(
-    $('#detail-outcomes'),
-    el('table', {}, [
-      el('thead', {}, [el('tr', {}, [
-        el('th', { text: '结果' }), el('th', { text: '价格' }), el('th', { text: 'token' }),
-      ])]),
-      el('tbody', {}, outcomeRows),
-    ]),
-  );
-
-  // 默认展示第一个 token 的盘口
-  if (tokens[0]) {
-    selectToken(tokens[0], outcomes[0]);
-    loadHistory(tokens[0]);
-  }
 }
-
-function selectToken(tokenId, outcome) {
-  state.currentTokenId = tokenId;
-  subscribeTokens([tokenId]);  // 按需订阅，只订当前看的
-  state.bookRows.clear();
-  renderBook();
-  // 高亮当前选中的行
-  for (const tr of document.querySelectorAll('#detail-outcomes tbody tr')) tr.classList.remove('selected');
-  const idx = parseJsonArray(state.current?.market?.clobTokenIds).indexOf(tokenId);
-  if (idx >= 0) document.querySelectorAll('#detail-outcomes tbody tr')[idx]?.classList.add('selected');
+function empty(node, text) {
+  set(node, el("div", { class: "empty", text }));
 }
-
-function renderDetailIfMatches(tokenId) { if (tokenId === state.currentTokenId) renderBook(); }
-function updateBookIfMatches(tokenId) {
-  if (tokenId === state.currentTokenId) renderBook(false);
+function busy(node) {
+  set(node, el("div", { class: "loading", text: "正在获取数据…" }));
 }
-
-/** 画盘口。首次渲染建结构，之后只更新数字以减少 DOM 抖动。 */
-function renderBook(full = true) {
-  const container = $('#book');
-  const book = state.books.get(state.currentTokenId);
-
-  if (!book) {
-    setChildren(container, el('div', { class: 'loading' }, [el('span', { class: 'spinner' }), '订阅中…']));
-    return;
-  }
-
-  const rows = [];
-  const asks = (book.asks ?? []).slice(0, 8).reverse();
-  const bids = (book.bids ?? []).slice(0, 8);
-
-  // 最大档位量，用于深度条归一化
-  const maxSize = Math.max(...[...asks, ...bids].map(l => l.size), 1);
-
-  for (const a of asks) {
-    rows.push({ side: 'ask', price: a.price, size: a.size, depth: (a.size / maxSize) * 100 });
-  }
-  for (const b of bids) {
-    rows.push({ side: 'bid', price: b.price, size: b.size, depth: (b.size / maxSize) * 100 });
-  }
-
-  const table = el('div', {}, [
-    el('div', { class: 'book-head' }, [
-      el('span', { text: '价格' }),
-      el('span', { text: '数量' }),
-    ]),
-    ...rows.map(r =>
-      el('div', {
-        class: `book-row depth-bg ${r.side}`,
-        style: `--depth:${r.depth.toFixed(1)}%`,
-      }, [
-        el('span', { class: `px ${r.side === 'ask' ? 'down' : 'up'}`, text: fmt.price(r.price) }),
-        el('span', { class: 'sz', text: fmt.size(r.size) }),
-      ])
+function table(headers, rows) {
+  return el(
+    "div",
+    { class: "table-wrap" },
+    el(
+      "table",
+      {},
+      el(
+        "thead",
+        {},
+        el(
+          "tr",
+          {},
+          headers.map((h) => el("th", { text: h })),
+        ),
+      ),
+      el("tbody", {}, rows),
     ),
-  ]);
-
-  const mid = el('div', { class: 'book-mid' },
-    [book.mid !== undefined ? fmt.price(book.mid) : '—']);
-
-  const stats = el('dl', { class: 'book-stats' }, [
-    el('dt', { text: '买一' }), el('dd', { class: 'up', text: fmt.price(book.bestBid) }),
-    el('dt', { text: '卖一' }), el('dd', { class: 'down', text: fmt.price(book.bestAsk) }),
-    el('dt', { text: '价差' }), el('dd', { text: fmt.price(book.spread) }),
-    el('dt', { text: '最新成交' }), el('dd', { text: fmt.price(book.lastTradePrice) }),
-    el('dt', { text: 'tick size' }), el('dd', { text: book.tickSize ?? '—' }),
-    el('dt', { text: '最小下单' }), el('dd', { text: book.minOrderSize ?? '—' }),
-    el('dt', { text: '档位' }), el('dd', { text: `${book.bids?.length ?? 0} / ${book.asks?.length ?? 0}` }),
-    el('dt', { text: '更新' }), el('dd', { text: fmt.rel((book.updatedAt ?? Date.now()) / 1000) }),
-  ]);
-
-  setChildren(container, table, mid, stats);
+  );
 }
-
-// ───────────────────────────────────────────────────────────── 价格图表
-
-async function loadHistory(tokenId) {
-  const interval = $('#history-interval').value;
-  const container = $('#chart');
-  setChildren(container, el('div', { class: 'loading' }, [el('span', { class: 'spinner' }), '加载中…']));
-
-  try {
-    const points = await api(`/api/history?tokenId=${encodeURIComponent(tokenId)}&interval=${interval}`);
-    if (state.currentTokenId !== tokenId) return; // 用户已经切走了
-    renderChart(container, points);
-  } catch (err) {
-    setChildren(container, el('div', { class: 'empty', text: '加载失败：' + err.message }));
-  }
+function cell(value, cls = "") {
+  return el("td", { class: cls }, value ?? "--");
 }
-
-/** 手画 SVG 折线图。数据量最多几千点，SVG path 足够快。 */
-function renderChart(container, points) {
-  if (!points || points.length < 2) {
-    setChildren(container, el('div', { class: 'empty', text: '没有价格历史数据。' }));
-    return;
+const savedFavorites = readSaved("poly:favorites", []);
+const browse = readSaved("poly:browse", {});
+const state = {
+  config: {},
+  view: "markets",
+  events: [],
+  favorites: Array.isArray(savedFavorites)
+    ? savedFavorites
+        .filter((v) => v && typeof v.slug === "string")
+        .slice(0, 300)
+    : [],
+  category: typeof browse?.category === "string" ? browse.category : "",
+  query: typeof browse?.query === "string" ? browse.query : "",
+  sort: ["volume24hr", "volume", "liquidity", "createdAt", "endDate"].includes(
+    browse?.sort,
+  )
+    ? browse.sort
+    : "volume24hr",
+  offset: 0,
+  page: 1,
+  hasMore: false,
+  listGeneration: 0,
+  detailGeneration: 0,
+  historyGeneration: 0,
+  event: null,
+  market: null,
+  token: null,
+  outcome: null,
+  book: null,
+  ws: null,
+  connected: false,
+  wsAttempt: 0,
+  interval: "1d",
+  side: "BUY",
+  positions: [],
+  orders: [],
+  trading: null,
+  accountError: null,
+  ordersError: null,
+  activity: [],
+  activityCursor: null,
+  trades: [],
+  tradesCursor: null,
+  browseTrades: false,
+};
+let confirmationAction = null;
+async function api(url, options = {}) {
+  const signal = AbortSignal.timeout(options.method ? 50000 : 30000);
+  const response = await fetch(url, {
+    ...options,
+    signal,
+    headers: {
+      ...(options.method
+        ? {
+            "Content-Type": "application/json",
+            "X-Terminal-Token": state.config.csrfToken ?? "",
+          }
+        : {}),
+      ...options.headers,
+    },
+  });
+  const data = await response.json();
+  if (!response.ok) {
+    const error = new Error(data.error ?? "请求失败");
+    error.code = data.code;
+    throw error;
   }
-
-  const W = container.clientWidth || 600;
-  const H = 220;
-  const PAD = { t: 12, r: 8, b: 22, l: 44 };
-
-  const prices = points.map(p => p.price);
-  const min = Math.min(...prices);
-  const max = Math.max(...prices);
-  const range = max - min || 0.01;
-
-  const x = (i) => PAD.l + (i / (points.length - 1)) * (W - PAD.l - PAD.r);
-  const y = (p) => PAD.t + (1 - (p - min) / range) * (H - PAD.t - PAD.b);
-
-  const path = points.map((p, i) => `${i === 0 ? 'M' : 'L'}${x(i).toFixed(1)},${y(p.price).toFixed(1)}`).join(' ');
-
-  // 面积填充，视觉上更实
-  const area = `${path} L${x(points.length - 1).toFixed(1)},${(H - PAD.b).toFixed(1)} L${x(0).toFixed(1)},${(H - PAD.b).toFixed(1)} Z`;
-
-  const ns = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
-  svg.setAttribute('width', '100%');
-  svg.setAttribute('height', H);
-
-  const add = (tag, attrs, text) => {
-    const node = document.createElementNS(ns, tag);
-    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
-    if (text !== undefined) node.textContent = text;
-    svg.append(node);
-    return node;
-  };
-
-  // 网格线 + Y 轴标签
-  for (let i = 0; i <= 4; i++) {
-    const py = PAD.t + (i / 4) * (H - PAD.t - PAD.b);
-    const pv = max - (range * i) / 4;
-    add('line', { x1: PAD.l, y1: py, x2: W - PAD.r, y2: py, stroke: 'currentColor',
-      'stroke-opacity': '0.1', 'stroke-width': '1' });
-    add('text', { x: PAD.l - 6, y: py + 3, 'text-anchor': 'end', 'font-size': '10',
-      fill: 'currentColor', opacity: '0.5' }, fmt.price(pv));
-  }
-
-  add('path', { d: area, fill: 'var(--accent)', 'fill-opacity': '0.12' });
-  add('path', { d: path, fill: 'none', stroke: 'var(--accent)', 'stroke-width': '1.5',
-    'stroke-linejoin': 'round', 'stroke-linecap': 'round' });
-
-  // 最后一个点高亮
-  const lastIdx = points.length - 1;
-  add('circle', { cx: x(lastIdx), cy: y(points[lastIdx].price), r: '3', fill: 'var(--accent)' });
-
-  // X 轴时间标签
-  const first = points[0], last = points[lastIdx];
-  add('text', { x: PAD.l, y: H - 6, 'font-size': '10', fill: 'currentColor', opacity: '0.5' },
-    fmt.rel(first.timestamp / 1000));
-  add('text', { x: W - PAD.r, y: H - 6, 'text-anchor': 'end', 'font-size': '10',
-    fill: 'currentColor', opacity: '0.5' }, 'now');
-
-  setChildren(container, svg);
+  return data;
 }
-
-// ───────────────────────────────────────────────────────────── 账户
-
-async function loadAccount() {
-  const posEl = $('#positions');
-  const actEl = $('#activity');
-  setChildren(posEl, el('div', { class: 'loading' }, [el('span', { class: 'spinner' }), '加载中…']));
-  setChildren(actEl, el('div', { class: 'loading' }, [el('span', { class: 'spinner' }), '加载中…']));
-
-  try {
-    const [posData, activity] = await Promise.all([
-      api('/api/positions'),
-      api('/api/activity?limit=50'),
-    ]);
-
-    // 服务端已经把持仓分成三组：
-    //   open        —— 真正持有的仓位
-    //   redeemable  —— 市场已结算但链上未赎回（大量噪音，输单也在这里）
-    //   valuable    —— redeemable 里真正还有价值的（赢单没领）
-    const open = posData.open ?? [];
-    const redeemable = posData.redeemable ?? [];
-    const valuable = posData.valuable ?? [];
-
-    state.positions = open;
-
-    if (open.length === 0) {
-      setChildren(posEl, el('div', { class: 'empty', text: '当前没有持仓。' }));
-      $('#account-summary').textContent = '';
-    } else {
-      const totalValue = open.reduce((s, p) => s + (p.currentValue ?? 0), 0);
-      const totalPnl = open.reduce((s, p) => s + (p.totalPnl ?? 0), 0);
-      const totalCost = open.reduce((s, p) => s + (p.totalCost ?? 0), 0);
-
-      $('#account-summary').textContent =
-        `持仓 ${open.length} 个　市值 $${fmt.money(totalValue)}　成本 $${fmt.money(totalCost)}　` +
-        `盈亏 ${fmt.signed(totalPnl)}`;
-
-      setChildren(posEl, el('table', {}, [
-        el('thead', {}, [el('tr', {}, ['市场','结果','数量','成本','现价','市值','盈亏']
-          .map((h, i) => el('th', { class: i >= 2 ? 'num' : '', text: h })))]),
-        el('tbody', {}, open.map(p => el('tr', {}, [
-          el('td', { text: p.title }),
-          el('td', { text: p.outcome }),
-          el('td', { class: 'num', text: fmt.size(p.size) }),
-          el('td', { class: 'num', text: fmt.price(p.avgPrice) }),
-          el('td', { class: 'num', text: fmt.price(p.currentPrice) }),
-          el('td', { class: 'num', text: '$' + fmt.money(p.currentValue) }),
-          el('td', { class: 'num ' + (p.totalPnl >= 0 ? 'up' : 'down'), text: fmt.signed(p.totalPnl) }),
-        ]))),
-      ]));
-    }
-
-    // ── 已结算未赎回 ──
-    // 这一组默认折叠在下方、降低对比度。它很容易被误读成「持仓」，
-    // 所以标题和提示语要明确说明它是什么、以及为什么大多是 0 价值。
-    const redeemPanel = $('#redeemable-panel');
-    const redeemEl = $('#redeemable');
-    const noteEl = $('#redeem-note');
-
-    if (redeemable.length === 0) {
-      redeemPanel.hidden = true;
-      setChildren(noteEl);
-    } else {
-      redeemPanel.hidden = false;
-      $('#redeemable-count').textContent = `${redeemable.length} 个`;
-
-      // 提示语按「有没有钱可领」分两种说法，避免让用户以为损失了钱
-      if (valuable.length > 0) {
-        const claimable = valuable.reduce((s, p) => s + (p.size ?? 0), 0);
-        setChildren(noteEl, el('p', { class: 'hint' }, [
-          el('strong', { text: `⚠️ 有 ${valuable.length} 个赢单还没赎回` }),
-          `，约 ${claimable.toFixed(2)} USDC 仍锁在链上。赎回需要走链上交易（需凭证）。`,
-        ]));
-        setChildren($('#redeemable-hint'), [
-          el('strong', { text: '带金额的这几行是赢单' }),
-          '，需要手动赎回才能拿回 USDC。其余是已结算的输单，价值为 0，不需要处理。',
-        ]);
-      } else {
-        setChildren(noteEl, el('p', { class: 'hint' }, [
-          `${redeemable.length} 个市场已结算，其中 `,
-          el('strong', { text: '没有赢单待赎回' }),
-          '。这些持仓价值均为 0（已输掉），不需要处理 —— 它们不是「当前持仓」。',
-        ]));
-        setChildren($('#redeemable-hint'), [
-          '这些市场已经结束、结果已定。因为都是输单，价值为 0，无需赎回。',
-          '市场结算后链上持仓会保留一段时间，所以会出现在这里 —— 这是正常现象。',
-        ]);
-      }
-
-      // 有值钱的排在最前面
-      const sorted = [...redeemable].sort((a, b) => (b.currentValue ?? 0) - (a.currentValue ?? 0));
-
-      setChildren(redeemEl, el('table', { class: 'table-muted' }, [
-        el('thead', {}, [el('tr', {}, ['市场','结果','数量','成本','现价','市值','盈亏']
-          .map((h, i) => el('th', { class: i >= 2 ? 'num' : '', text: h })))]),
-        el('tbody', {}, sorted.map(p => {
-          const hasValue = (p.currentPrice ?? 0) > 0.5;
-          return el('tr', {}, [
-            el('td', {}, [
-              hasValue ? el('span', { class: 'warn', text: '待赎回 ' }) : null,
-              p.title,
-            ]),
-            el('td', { text: p.outcome }),
-            el('td', { class: 'num', text: fmt.size(p.size) }),
-            el('td', { class: 'num', text: fmt.price(p.avgPrice) }),
-            el('td', { class: 'num', text: fmt.price(p.currentPrice) }),
-            el('td', { class: 'num', text: '$' + fmt.money(p.currentValue) }),
-            el('td', { class: 'num ' + (p.totalPnl >= 0 ? 'up' : 'down'), text: fmt.signed(p.totalPnl) }),
-          ]);
-        })),
-      ]));
-    }
-
-    if (!activity.data || activity.data.length === 0) {
-      setChildren(actEl, el('div', { class: 'empty', text: '没有活动记录。' }));
-    } else {
-      const rows = activity.data.map(a => el('tr', {}, [
-        el('td', { class: 'dim', text: fmt.rel(a.timestamp) }),
-        el('td', { text: activityLabel(a) }),
-        el('td', { text: a.title ?? '—' }),
-        el('td', { text: a.outcome ?? '—' }),
-        el('td', { class: 'num', text: fmt.price(a.price) }),
-        el('td', { class: 'num', text: fmt.size(a.size) }),
-        el('td', { class: 'num', text: '$' + fmt.money(a.usdcSize) }),
-      ]));
-
-      setChildren(actEl, el('table', {}, [
-        el('thead', {}, [el('tr', {}, ['时间','类型','市场','结果','价格','数量','金额']
-          .map((h, i) => el('th', { class: i >= 4 ? 'num' : '', text: h })))]),
-        el('tbody', {}, rows),
-      ]));
-    }
-  } catch (err) {
-    setChildren(posEl, el('div', { class: 'empty', text: '加载失败：' + err.message }));
-    setChildren(actEl, el('div', { class: 'empty', text: '' }));
-  }
+const post = (method, data = {}) =>
+  api("/api/trading/" + method, { method: "POST", body: JSON.stringify(data) });
+function isFavorite(slug) {
+  return state.favorites.some((v) => v.slug === slug);
 }
-
-function activityLabel(a) {
-  switch (a.type) {
-    case 'TRADE': return el('span', { class: a.side === 'BUY' ? 'up' : 'down', text: a.side === 'BUY' ? '买入' : '卖出' });
-    case 'REDEEM': return el('span', { text: '赎回' });
-    case 'MERGE': return el('span', { text: '合并' });
-    case 'SPLIT': return el('span', { text: '拆分' });
-    case 'YIELD': return el('span', { class: 'dim', text: '收益' });
-    default: return el('span', { text: a.type });
-  }
-}
-
-// ───────────────────────────────────────────────────────────── 全市场成交
-
-let tradesTimer = null;
-
-async function loadTrades() {
-  const container = $('#trades-list');
-  setChildren(container, el('div', { class: 'loading' }, [el('span', { class: 'spinner' }), '加载中…']));
-
-  const params = new URLSearchParams({ limit: '50' });
-  const min = $('#trades-min').value;
-  if (min) params.set('min', min);
-
-  try {
-    const page = await api(`/api/trades?${params}`);
-    const trades = page.data ?? [];
-
-    if (trades.length === 0) {
-      setChildren(container, el('div', { class: 'empty', text: '没有成交记录。' }));
+function toggleFavorite(event) {
+  if (isFavorite(event.slug))
+    state.favorites = state.favorites.filter((v) => v.slug !== event.slug);
+  else {
+    if (state.favorites.length >= 300) {
+      toast("自选最多保存 300 个事件");
       return;
     }
-
-    const rows = trades.map(t => el('tr', {}, [
-      el('td', { class: 'dim', text: fmt.rel(t.timestamp) }),
-      el('td', { class: t.side === 'BUY' ? 'up' : 'down', text: t.side === 'BUY' ? '买入' : '卖出' }),
-      el('td', { text: t.title ?? t.slug ?? '—' }),
-      el('td', { text: t.outcome ?? '—' }),
-      el('td', { class: 'num', text: fmt.price(t.price) }),
-      el('td', { class: 'num', text: fmt.size(t.size) }),
-      el('td', { class: 'num', text: '$' + fmt.money(t.size * t.price) }),
-    ]));
-
-    setChildren(container, el('table', {}, [
-      el('thead', {}, [el('tr', {}, ['时间','方向','市场','结果','价格','数量','金额']
-        .map((h, i) => el('th', { class: i >= 4 ? 'num' : '', text: h })))]),
-      el('tbody', {}, rows),
-    ]));
-  } catch (err) {
-    setChildren(container, el('div', { class: 'empty', text: '加载失败：' + err.message }));
+    state.favorites.push({ slug: event.slug, title: event.title });
   }
+  save("poly:favorites", state.favorites);
+  if (state.view === "favorites") void loadMarkets(true);
+  else renderMarkets();
+  updateFavoriteButton();
 }
-
-function scheduleTrades() {
-  clearInterval(tradesTimer);
-  if ($('#trades-live').checked) {
-    tradesTimer = setInterval(loadTrades, 10000);
+function updateFavoriteButton() {
+  if (state.event)
+    $("#favorite-detail").textContent = isFavorite(state.event.slug)
+      ? "★ 已加入自选"
+      : "☆ 加入自选";
+}
+function eventHref(event, market, token) {
+  const params = new URLSearchParams();
+  if (market) params.set("market", market.id);
+  if (token) params.set("token", token);
+  return (
+    "#event/" +
+    encodeURIComponent(event.slug) +
+    (params.size ? "?" + params : "")
+  );
+}
+function activeMarkets(event) {
+  return (event.markets ?? []).filter(
+    (m) => !m.closed && !m.archived && m.active !== false,
+  );
+}
+function renderMarkets() {
+  const grid = $("#markets-list");
+  if (!state.events.length) {
+    empty(
+      grid,
+      state.view === "favorites"
+        ? "还没有自选市场。点击事件旁的 ☆ 即可收藏。"
+        : "未找到匹配的市场，试试其他关键词或分类。",
+    );
+    $("#market-count").textContent = "0 个事件";
+    return;
   }
+  set(
+    grid,
+    state.events.map((event) => {
+      const markets = activeMarkets(event);
+      const visible = (markets.length ? markets : (event.markets ?? []))
+        .slice()
+        .sort((a, b) => Number(b.volume24hr ?? 0) - Number(a.volume24hr ?? 0))
+        .slice(0, 3);
+      const star = el("button", {
+        class: "star" + (isFavorite(event.slug) ? " saved" : ""),
+        text: isFavorite(event.slug) ? "★" : "☆",
+        "aria-label": isFavorite(event.slug) ? "移出自选" : "加入自选",
+        onclick: () => toggleFavorite(event),
+      });
+      return el(
+        "article",
+        { class: "market-card" },
+        el(
+          "div",
+          { class: "market-card-head" },
+          imageFor(event.icon || event.image),
+          el("a", { href: eventHref(event), text: event.title }),
+          star,
+        ),
+        el(
+          "div",
+          { class: "market-options" },
+          visible.map((m) => {
+            const outcomes = arr(m.outcomes),
+              prices = arr(m.outcomePrices),
+              tokens = arr(m.clobTokenIds);
+            if (visible.length === 1 && outcomes.length === 2)
+              return el(
+                "div",
+                { class: "option-row" },
+                el("span", { class: "option-price", text: pct(prices[0]) }),
+                outcomes.map((o, i) =>
+                  el("button", {
+                    class: "outcome-quote" + (i ? " no" : ""),
+                    text: o + " " + cents(prices[i]),
+                    onclick: () =>
+                      (location.hash = eventHref(event, m, tokens[i])),
+                  }),
+                ),
+              );
+            return el(
+              "div",
+              { class: "option-row" },
+              el("a", {
+                href: eventHref(event, m),
+                text: m.groupItemTitle || m.question,
+                title: m.question,
+              }),
+              el("span", { class: "option-price", text: pct(prices[0]) }),
+            );
+          }),
+        ),
+        el(
+          "div",
+          { class: "card-foot" },
+          el("span", { text: "24h $" + compact(event.volume24hr ?? 0) }),
+          el("span", {
+            text:
+              markets.length > 3
+                ? "共 " + markets.length + " 个市场"
+                : event.endDate
+                  ? "结束 " + date(event.endDate)
+                  : "流动性 $" + compact(event.liquidity ?? 0),
+          }),
+        ),
+      );
+    }),
+  );
+  $("#market-count").textContent = "已加载 " + state.events.length + " 个事件";
+  $("#load-more").hidden = !state.hasMore;
 }
-
-// ───────────────────────────────────────────────────────────── 搜索
-
-async function doSearch(query) {
-  const list = $('#markets-list');
-  showView('markets');
-  setChildren(list, el('div', { class: 'loading' }, [el('span', { class: 'spinner' }), '搜索中…']));
-
+async function loadMarkets(reset = true) {
+  save("poly:browse", {
+    category: state.category,
+    query: state.query,
+    sort: state.sort,
+  });
+  const generation = ++state.listGeneration;
+  if (reset) {
+    state.offset = 0;
+    state.page = 1;
+    set(
+      $("#markets-list"),
+      Array.from({ length: 6 }, () =>
+        el("div", { class: "skeleton", "aria-label": "加载中" }),
+      ),
+    );
+  }
+  $("#load-more").disabled = true;
   try {
-    const result = await api(`/api/search?q=${encodeURIComponent(query)}`);
-    state.events = result.events ?? [];
+    let events,
+      hasMore = false;
+    if (state.view === "favorites") {
+      const results = await Promise.allSettled(
+        state.favorites.map((v) =>
+          api("/api/event?slug=" + encodeURIComponent(v.slug)),
+        ),
+      );
+      events = results
+        .filter((r) => r.status === "fulfilled")
+        .map((r) => r.value);
+      const failed = results.filter((r) => r.status === "rejected").length;
+      if (failed) toast(failed + " 个自选市场加载失败，收藏已保留，请刷新重试");
+    } else if (state.query) {
+      const data = await api(
+        "/api/search?" +
+          new URLSearchParams({ q: state.query, page: String(state.page) }),
+      );
+      events = data.events ?? [];
+      hasMore =
+        data.pagination?.hasMore ??
+        data.pagination?.has_more ??
+        events.length === 24;
+    } else {
+      const data = await api(
+        "/api/markets?" +
+          new URLSearchParams({
+            limit: "24",
+            offset: String(state.offset),
+            order: state.sort,
+            ...(state.category ? { tag: state.category } : {}),
+          }),
+      );
+      events = data.events;
+      hasMore = data.hasMore;
+    }
+    if (generation !== state.listGeneration) return;
+    state.events = reset
+      ? events
+      : [
+          ...new Map(
+            [...state.events, ...events].map((e) => [e.id, e]),
+          ).values(),
+        ];
+    state.hasMore = hasMore;
+    state.offset += 24;
+    state.page++;
     renderMarkets();
-  } catch (err) {
-    setChildren(list, el('div', { class: 'empty', text: '搜索失败：' + err.message }));
+    $("#last-update").textContent =
+      "市场更新 " + new Date().toLocaleTimeString("zh-CN");
+  } catch (error) {
+    if (generation === state.listGeneration) {
+      if (reset) showError($("#markets-list"), error);
+      else toast(error.message);
+    }
+  } finally {
+    if (generation === state.listGeneration) $("#load-more").disabled = false;
+  }
+}
+async function categories() {
+  try {
+    const values = await api("/api/categories");
+    set(
+      $("#categories"),
+      [{ id: "", label: "全部" }, ...values].map((v) =>
+        el("button", {
+          "data-category": v.id,
+          class: state.category === String(v.id) ? "selected" : "",
+          text: v.label,
+          onclick: () => {
+            state.category = String(v.id);
+            state.query = "";
+            $("#search").value = "";
+            setSearchContext();
+            for (const b of all("#categories button"))
+              b.classList.toggle(
+                "selected",
+                b.dataset.category === state.category,
+              );
+            void loadMarkets(true);
+          },
+        }),
+      ),
+    );
+  } catch {
+    toast("分类暂时无法加载，仍可搜索或浏览全部市场");
+  }
+}
+function setSearchContext() {
+  const searching = Boolean(state.query);
+  $("#sort").disabled = searching;
+  $("#search-context").hidden = !searching;
+  $("#search-context").textContent =
+    "搜索“" +
+    state.query +
+    "”：全部分类，按搜索相关性排列。清空搜索可恢复分类浏览。";
+}
+async function route() {
+  const previousView = state.view;
+  const [pathname, query = ""] = location.hash.slice(1).split("?");
+  const params = new URLSearchParams(query);
+  state.view = pathname?.startsWith("event/")
+    ? "detail"
+    : ["markets", "favorites", "account", "trades"].includes(pathname)
+      ? pathname
+      : "markets";
+  if (previousView !== state.view)
+    window.scrollTo({ top: 0, behavior: "instant" });
+  for (const node of all(".view"))
+    node.hidden =
+      node.id !==
+      "view-" + (state.view === "favorites" ? "markets" : state.view);
+  for (const node of all("[data-nav]"))
+    node.classList.toggle("active", node.dataset.nav === state.view);
+  if (state.view !== "detail") {
+    state.detailGeneration++;
+    state.historyGeneration++;
+    state.token = null;
+    subscribe();
+  }
+  if (state.view === "markets" || state.view === "favorites") {
+    $("#market-title").textContent =
+      state.view === "favorites" ? "自选市场" : "市场";
+    $("#market-kicker").textContent =
+      state.view === "favorites" ? "持续关注" : "发现机会";
+    $(".market-toolbar").hidden = state.view === "favorites";
+    $("#categories").hidden = state.view === "favorites";
+    $("#search-context").hidden = state.view === "favorites" || !state.query;
+    await loadMarkets(true);
+  } else if (state.view === "detail") {
+    let slug;
+    try {
+      slug = decodeURIComponent(pathname.slice(6));
+    } catch {
+      showError($("#detail-heading"), new Error("事件地址无效"));
+      return;
+    }
+    await openEvent(slug, params.get("market"), params.get("token"));
+  } else if (state.view === "account") {
+    void loadAccount();
+    void loadOrders();
+    void loadActivity(true);
+  } else {
+    state.browseTrades = false;
+    void loadTrades(true);
+  }
+}
+async function openEvent(slug, marketId, tokenId) {
+  const generation = ++state.detailGeneration;
+  $("#detail-error").hidden = true;
+  if (state.event?.slug !== slug) {
+    window.scrollTo({ top: 0, behavior: "instant" });
+    state.event = null;
+    state.market = null;
+    state.token = null;
+    state.book = null;
+    subscribe();
+    busy($("#detail-heading"));
+    busy($("#chart"));
+    busy($("#book"));
+    updateTicket();
+  }
+  try {
+    const event =
+      state.event?.slug === slug
+        ? state.event
+        : await api("/api/event?slug=" + encodeURIComponent(slug));
+    if (generation !== state.detailGeneration) return;
+    state.event = event;
+    set(
+      $("#detail-heading"),
+      el(
+        "div",
+        { class: "event-heading" },
+        imageFor(event.icon || event.image),
+        el(
+          "div",
+          {},
+          el("h1", { text: event.title }),
+          el(
+            "div",
+            { class: "event-meta" },
+            el("span", { text: "24h $" + compact(event.volume24hr ?? 0) }),
+            el("span", { text: "流动性 $" + compact(event.liquidity ?? 0) }),
+            el("span", {
+              text: event.endDate
+                ? "结束 " + date(event.endDate)
+                : "未指定结束时间",
+            }),
+            el("a", {
+              href:
+                "https://polymarket.com/event/" +
+                encodeURIComponent(event.slug),
+              target: "_blank",
+              rel: "noopener noreferrer",
+              text: "官网 ↗",
+            }),
+          ),
+        ),
+      ),
+    );
+    const market =
+      (event.markets ?? []).find((m) => m.id === marketId) ||
+      activeMarkets(event)
+        .slice()
+        .sort(
+          (a, b) => Number(b.volume24hr ?? 0) - Number(a.volume24hr ?? 0),
+        )[0] ||
+      event.markets?.[0];
+    updateFavoriteButton();
+    $("#outcome-filter").value = "";
+    renderOutcomes();
+    if (!market) {
+      empty($("#chart"), "这个事件暂无市场");
+      return;
+    }
+    const tokens = arr(market.clobTokenIds);
+    selectMarket(market, tokens.includes(tokenId) ? tokenId : tokens[0]);
+    void loadAccount();
+    void loadOrders();
+  } catch (error) {
+    if (generation === state.detailGeneration) {
+      $("#detail-error").hidden = false;
+      $("#detail-error").textContent = error.message;
+    }
+  }
+}
+function renderOutcomes() {
+  const query = $("#outcome-filter").value.trim().toLowerCase();
+  const markets = (state.event?.markets ?? []).filter((m) =>
+    (m.groupItemTitle || m.question).toLowerCase().includes(query),
+  );
+  $("#outcomes-count").textContent = String(state.event?.markets?.length ?? 0);
+  set(
+    $("#outcomes"),
+    markets.map((m) =>
+      el(
+        "button",
+        {
+          class:
+            "market-outcome" + (m.id === state.market?.id ? " selected" : ""),
+          onclick: () => (location.hash = eventHref(state.event, m)),
+        },
+        el("span", {
+          text:
+            (m.groupItemTitle || m.question) + (m.closed ? " · 已结束" : ""),
+        }),
+        el("span", { class: "num", text: pct(arr(m.outcomePrices)[0]) }),
+      ),
+    ),
+  );
+}
+function selectMarket(market, token) {
+  state.market = market;
+  state.token = token;
+  state.book = null;
+  const tokens = arr(market.clobTokenIds),
+    outcomes = arr(market.outcomes),
+    index = tokens.indexOf(token);
+  state.outcome = outcomes[index] ?? "结果";
+  $("#selected-title").textContent = market.groupItemTitle || market.question;
+  $("#selected-price").textContent = pct(arr(market.outcomePrices)[index]);
+  $("#ticket-outcome").textContent =
+    (market.groupItemTitle || market.question) + " · " + state.outcome;
+  set(
+    $("#outcome-tabs"),
+    outcomes.map((outcome, i) =>
+      el("button", {
+        text: outcome,
+        class: tokens[i] === token ? "selected" : "",
+        onclick: () =>
+          (location.hash = eventHref(state.event, market, tokens[i])),
+      }),
+    ),
+  );
+  $("#rules-text").textContent =
+    market.description || state.event.description || "暂无规则说明";
+  const source = safeUrl(market.resolutionSource);
+  $("#rules-source").hidden = !source;
+  if (source) $("#rules-source").href = source;
+  $("#order-price").value = "";
+  $("#order-quantity").value = "";
+  $("#order-error").hidden = true;
+  state.priceEdited = false;
+  renderOutcomes();
+  busy($("#book"));
+  subscribe();
+  updateTicket();
+  void loadHistory();
+  void loadSnapshot(token);
+  renderDetailAccount();
+}
+function subscribe() {
+  renderConnection();
+  if (state.ws?.readyState === WebSocket.OPEN)
+    state.ws.send(
+      JSON.stringify({
+        type: "subscribe",
+        tokenIds: state.token ? [state.token] : [],
+      }),
+    );
+}
+function connectWs() {
+  const ws = new WebSocket(
+    (location.protocol === "https:" ? "wss:" : "ws:") +
+      "//" +
+      location.host +
+      "/ws/market",
+  );
+  state.ws = ws;
+  ws.onopen = () => {
+    state.wsAttempt = 0;
+    subscribe();
+  };
+  ws.onclose = () => {
+    state.connected = false;
+    renderConnection();
+    setTimeout(connectWs, Math.min(15000, 500 * 2 ** state.wsAttempt++));
+  };
+  ws.onerror = () => {
+    state.connected = false;
+    renderConnection();
+  };
+  ws.onmessage = (event) => {
+    let message;
+    try {
+      message = JSON.parse(event.data);
+    } catch {
+      return;
+    }
+    if (message.type === "book" && message.tokenId === state.token) {
+      state.book = message.data;
+      state.lastBookReceived = Date.now();
+      renderBook();
+      updateTicket(false);
+      renderConnection();
+    }
+    if (message.type === "connection") {
+      state.connected = message.connected;
+      renderConnection();
+    }
+    if (message.type === "account_changed") scheduleAccountRefresh();
+    if (message.type === "error") toast(message.message);
+  };
+}
+function renderConnection() {
+  const channel = state.connected && state.ws?.readyState === WebSocket.OPEN;
+  const live = channel && state.book?.source === "stream";
+  $("#connection").textContent = state.token
+    ? live
+      ? "实时行情已连接"
+      : state.book?.source === "snapshot"
+        ? "快照行情"
+        : "行情重连中"
+    : "按需订阅行情";
+  $("#connection").classList.toggle("live", live);
+  if (state.token) {
+    const age = Date.now() - (state.book?.updatedAt ?? 0);
+    $("#book-status").textContent = state.book
+      ? (live ? "实时" : "快照") + " · " + Math.floor(age / 1000) + " 秒前"
+      : "等待行情";
+    $("#book-status").classList.toggle("pending", !live || age > 60000);
+  }
+}
+async function loadSnapshot(token) {
+  const requestedAt = Date.now(),
+    generation = state.detailGeneration;
+  try {
+    const book = await api("/api/book?tokenId=" + encodeURIComponent(token));
+    if (state.token !== token || generation !== state.detailGeneration) return;
+    if (!state.book || (state.lastBookReceived ?? 0) <= requestedAt)
+      state.book = {
+        ...book,
+        mid: book.midpoint,
+        updatedAt: Date.now(),
+        source: "snapshot",
+      };
+    else
+      state.book = {
+        ...state.book,
+        minOrderSize: book.minOrderSize,
+        tickSize: state.book.tickSize ?? book.tickSize,
+        negRisk: book.negRisk,
+      };
+    renderBook();
+    updateTicket(false);
+  } catch (error) {
+    if (state.token === token && !state.book) showError($("#book"), error);
   }
 }
 
-// ───────────────────────────────────────────────────────────── 启动
-
-async function init() {
+function renderBook() {
+  const book = state.book;
+  if (!book) return;
+  const bids = book.bids.slice(0, 8),
+    asks = book.asks.slice(0, 8);
+  const max = Math.max(
+    ...bids.map((v) => v.size),
+    ...asks.map((v) => v.size),
+    1,
+  );
+  function side(levels, isAsk) {
+    let total = 0;
+    return el(
+      "div",
+      {},
+      el(
+        "div",
+        { class: "book-head" },
+        el("span", {
+          class: isAsk ? "down" : "up",
+          text: isAsk ? "卖盘 / 价格" : "买盘 / 价格",
+        }),
+        el("span", { text: "数量" }),
+        el("span", { text: "累计" }),
+      ),
+      levels.length
+        ? levels.map((v) => {
+            total += v.size;
+            return el(
+              "button",
+              {
+                class: "book-row" + (isAsk ? " ask" : ""),
+                style: "--depth:" + (v.size / max) * 100 + "%",
+                title: "以 " + cents(v.price) + " 填入订单价格",
+                onclick: () => {
+                  $("#order-price").value = Number((v.price * 100).toFixed(6));
+                  state.priceEdited = true;
+                  updateEstimate();
+                },
+              },
+              el("span", {
+                class: isAsk ? "down" : "up",
+                text: cents(v.price),
+              }),
+              el("span", { text: number(v.size) }),
+              el("span", { text: number(total) }),
+            );
+          })
+        : el("p", { class: "muted", text: "暂无挂单" }),
+    );
+  }
+  set(
+    $("#book"),
+    el("div", { class: "book-columns" }, side(bids, false), side(asks, true)),
+    el(
+      "div",
+      { class: "book-stats" },
+      el("span", { text: "价差 " + cents(book.spread) }),
+      el("span", { text: "最小 " + number(book.minOrderSize) + " 股" }),
+      el("span", { text: "tick " + cents(book.tickSize) }),
+    ),
+  );
+  set(
+    $("#selected-price"),
+    pct(book.mid ?? book.lastTradePrice),
+    el("small", { text: state.outcome }),
+  );
+  renderConnection();
+}
+async function loadHistory(quiet = false) {
+  const token = state.token,
+    generation = ++state.historyGeneration;
+  if (!token) return;
+  if (!quiet) busy($("#chart"));
+  $("#chart-hover").textContent = "";
   try {
-    state.config = await api('/api/config');
-    if (state.config.walletAddress) {
-      $('#wallet').textContent = fmt.short(state.config.walletAddress);
-    }
-  } catch { /* 配置读取失败不阻塞 */ }
-
-  // 标签切换
-  $('#tabs').addEventListener('click', (e) => {
-    const btn = e.target.closest('.tab');
-    if (!btn) return;
-    const view = btn.dataset.view;
-    showView(view);
-    if (view === 'account') loadAccount();
-    if (view === 'trades') { loadTrades(); scheduleTrades(); }
-    if (view === 'markets' && state.events.length === 0) loadMarkets();
+    const points = await api(
+      "/api/history?" +
+        new URLSearchParams({ tokenId: token, interval: state.interval }),
+    );
+    if (generation !== state.historyGeneration || token !== state.token) return;
+    drawChart(points);
+  } catch (error) {
+    if (generation === state.historyGeneration && !quiet)
+      showError($("#chart"), error);
+  }
+}
+function drawChart(raw) {
+  const points = raw
+    .filter((p) => Number.isFinite(p.price) && Number.isFinite(p.timestamp))
+    .sort((a, b) => a.timestamp - b.timestamp);
+  if (points.length < 2) {
+    empty($("#chart"), "此区间暂无足够的价格历史");
+    return;
+  }
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 620 220");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", state.outcome + "价格历史");
+  const minT = points[0].timestamp,
+    maxT = points.at(-1).timestamp;
+  let minP = Math.min(...points.map((p) => p.price)),
+    maxP = Math.max(...points.map((p) => p.price));
+  const pad = Math.max(0.005, (maxP - minP) * 0.15);
+  minP = Math.max(0, minP - pad);
+  maxP = Math.min(1, maxP + pad);
+  const x = (t) => 10 + ((t - minT) / Math.max(1, maxT - minT)) * 548,
+    y = (p) => 185 - ((p - minP) / Math.max(0.0001, maxP - minP)) * 165;
+  function add(tag, attrs, text) {
+    const n = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+    if (text) n.textContent = text;
+    svg.append(n);
+    return n;
+  }
+  for (let i = 0; i < 4; i++) {
+    const p = minP + ((maxP - minP) * i) / 3;
+    add("line", { x1: 10, y1: y(p), x2: 560, y2: y(p), class: "grid-line" });
+    add("text", { x: 570, y: y(p) + 3 }, pct(p));
+  }
+  add("path", {
+    class: "price-line",
+    d: points
+      .map(
+        (p, i) =>
+          (i ? "L" : "M") +
+          x(p.timestamp).toFixed(2) +
+          " " +
+          y(p.price).toFixed(2),
+      )
+      .join(" "),
   });
-
-  // 市场页
-  $('#refresh-markets').addEventListener('click', loadMarkets);
-  $('#sort-select').addEventListener('change', loadMarkets);
-  $('#tradeable-only').addEventListener('change', loadMarkets);
-  $('#tag-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') loadMarkets(); });
-  $('#search-input').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      const q = e.target.value.trim();
-      if (q) doSearch(q);
-    }
+  add("text", { x: 10, y: 214 }, date(minT));
+  add("text", { x: 450, y: 214 }, date(maxT));
+  const marker = add("line", {
+    x1: 0,
+    x2: 0,
+    y1: 10,
+    y2: 190,
+    stroke: "var(--muted)",
+    visibility: "hidden",
   });
-
-  // 详情页
-  $('#history-interval').addEventListener('change', () => {
-    if (state.currentTokenId) loadHistory(state.currentTokenId);
+  svg.addEventListener("pointermove", (e) => {
+    const r = svg.getBoundingClientRect(),
+      px = ((e.clientX - r.left) / r.width) * 620,
+      t = minT + ((px - 10) / 548) * (maxT - minT);
+    let nearest = points[0];
+    for (const p of points)
+      if (Math.abs(p.timestamp - t) < Math.abs(nearest.timestamp - t))
+        nearest = p;
+    marker.setAttribute("x1", x(nearest.timestamp));
+    marker.setAttribute("x2", x(nearest.timestamp));
+    marker.setAttribute("visibility", "visible");
+    $("#chart-hover").textContent =
+      date(nearest.timestamp) + " · " + pct(nearest.price);
   });
-
-  // 账户页
-  $('#refresh-account').addEventListener('click', loadAccount);
-
-  // 成交页
-  $('#refresh-trades').addEventListener('click', loadTrades);
-  $('#trades-live').addEventListener('change', scheduleTrades);
-  $('#trades-min').addEventListener('keydown', (e) => { if (e.key === 'Enter') loadTrades(); });
-
-  // 窗口尺寸变化时重画图表（SVG 用了百分比宽度，但 viewBox 需要更新）
-  let resizeTimer;
-  window.addEventListener('resize', () => {
-    clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => {
-      if (state.currentTokenId && $('#view-detail').classList.contains('active')) {
-        loadHistory(state.currentTokenId);
-      }
-    }, 300);
+  svg.addEventListener("pointerleave", () => {
+    marker.setAttribute("visibility", "hidden");
+    $("#chart-hover").textContent = "";
   });
-
-  connectWs();
-  await loadMarkets();
+  set($("#chart"), svg);
 }
 
-init();
+function tradingReady() {
+  return (
+    state.trading?.connected &&
+    state.trading?.enabled &&
+    !state.trading?.unresolved?.length
+  );
+}
+function updateTicket(resetPrice = true) {
+  const market = state.market,
+    book = state.book;
+  const ready = tradingReady();
+  $("#ticket-state").textContent = ready
+    ? state.trading.closedOnly
+      ? "仅可平仓"
+      : "实盘已连接"
+    : state.trading?.unresolved?.length
+      ? "订单待核对"
+      : "未连接";
+  $("#connect-trading").hidden = Boolean(state.trading?.connected);
+  $("#connect-trading").disabled =
+    !state.trading?.configured || !state.trading?.enabled;
+  const inactive =
+    !market ||
+    market.closed ||
+    market.archived ||
+    market.acceptingOrders !== true;
+  $("#preview-order").disabled =
+    !ready ||
+    inactive ||
+    !book ||
+    (state.trading?.closedOnly && state.side === "BUY");
+  $("#preview-order").textContent =
+    "预览" + (state.side === "BUY" ? "买入" : "卖出") + "订单";
+  $("#trade-notice").textContent = inactive
+    ? "此市场暂不接受订单。"
+    : state.trading?.unresolved?.length
+      ? "有一笔订单结果待核对，请到“持仓与挂单”处理。"
+      : !state.trading?.configured
+        ? "尚未配置交易签名账户。可先看盘，点击右上角账户设置查看接入要求。"
+        : !state.trading?.enabled
+          ? "实盘交易开关未开启。"
+          : !state.trading?.connected
+            ? "连接账户后可以预览和提交订单。"
+            : state.trading.closedOnly
+              ? "账户当前仅允许卖出平仓。"
+              : "订单将提交到真实账户。";
+  if (book) {
+    $("#order-price").step = String(book.tickSize * 100 || 0.1);
+    $("#order-price").min = String(book.tickSize * 100 || 0.001);
+    $("#order-price").max = String((1 - (book.tickSize || 0.00001)) * 100);
+    if (!state.priceEdited && (resetPrice || !$("#order-price").value)) {
+      const px = state.side === "BUY" ? book.bestAsk : book.bestBid;
+      $("#order-price").value =
+        px === undefined ? "" : Number((px * 100).toFixed(6));
+    }
+  }
+  const position = state.positions.find((p) => p.tokenId === state.token);
+  $("#ticket-position").textContent = position
+    ? "当前持仓 " +
+      number(position.size) +
+      " 股 · 成本 " +
+      cents(position.avgPrice)
+    : "当前结果暂无持仓";
+  updateEstimate();
+}
+function updateOrderKind() {
+  const market = $("#order-kind").value === "market";
+  const previous = $("#order-tif").value;
+  const options = market
+    ? [
+        ["FAK", "FAK · 部分成交，余量取消"],
+        ["FOK", "FOK · 必须全部成交"],
+      ]
+    : [
+        ["GTC", "GTC · 撤销前有效"],
+        ["GTD", "GTD · 指定到期"],
+      ];
+  set(
+    $("#order-tif"),
+    options.map(([value, label]) => el("option", { value, text: label })),
+  );
+  if (options.some((v) => v[0] === previous)) $("#order-tif").value = previous;
+  $("#post-only-field").hidden = market;
+  if (market) $("#order-post-only").checked = false;
+  $("#expiry-field").hidden = $("#order-tif").value !== "GTD";
+  $("#order-expiry").required = !$("#expiry-field").hidden;
+  $("#price-label").textContent = market
+    ? state.side === "BUY"
+      ? "最高成交价（¢）"
+      : "最低成交价（¢）"
+    : "限价（¢）";
+  const amount = market && state.side === "BUY";
+  $("#quantity-label").textContent = amount
+    ? "总花费上限（含费）"
+    : "数量（股）";
+  $("#quantity-unit").textContent = amount ? "pUSD" : "股";
+  updateTicket();
+}
+function updateEstimate() {
+  const quantity = Number($("#order-quantity").value),
+    price = Number($("#order-price").value) / 100,
+    amount = $("#order-kind").value === "market" && state.side === "BUY";
+  const value = amount ? quantity : quantity * price;
+  set(
+    $("#order-estimate"),
+    el("dt", {
+      text:
+        state.side === "BUY"
+          ? "买入金额" + (amount ? "（含费上限）" : "（不含费）")
+          : "卖出名义金额",
+    }),
+    el("dd", { text: Number.isFinite(value) ? money(value) : "--" }),
+    el("dt", { text: "价格保护" }),
+    el("dd", {
+      text: (state.side === "BUY" ? "不高于 " : "不低于 ") + cents(price),
+    }),
+  );
+}
+function draftFromForm() {
+  return {
+    tokenId: state.token,
+    conditionId: state.market?.conditionId,
+    side: state.side,
+    kind: $("#order-kind").value,
+    price: Number($("#order-price").value) / 100,
+    quantity: Number($("#order-quantity").value),
+    timeInForce: $("#order-tif").value,
+    postOnly: $("#order-post-only").checked,
+    expiration:
+      $("#order-tif").value === "GTD"
+        ? Math.floor(new Date($("#order-expiry").value).getTime() / 1000)
+        : undefined,
+  };
+}
+function dialog(title, content, label, action) {
+  $("#confirm-title").textContent = title;
+  set($("#confirmation"), content);
+  $("#confirm-error").hidden = true;
+  $("#submit-confirm").textContent = label;
+  $("#submit-confirm").disabled = false;
+  confirmationAction = action;
+  $("#confirm-dialog").showModal();
+}
+async function previewOrder(event) {
+  event.preventDefault();
+  $("#order-error").hidden = true;
+  $("#preview-order").disabled = true;
+  const draft = draftFromForm();
+  try {
+    const preview = await post("preview", draft);
+    if (state.token !== draft.tokenId || state.side !== draft.side) {
+      toast("选择已改变，请重新预览当前订单");
+      return;
+    }
+    const buy = draft.side === "BUY";
+    const description = el(
+      "div",
+      {},
+      el("p", { class: "confirmation-title", text: preview.title }),
+      el(
+        "dl",
+        { class: "estimate" },
+        el("dt", { text: "交易钱包" }),
+        el("dd", { class: "mono wallet-address", text: preview.wallet }),
+        el("dt", { text: "方向 / 结果" }),
+        el("dd", { text: (buy ? "买入 " : "卖出 ") + preview.outcome }),
+        el("dt", { text: "订单类型" }),
+        el("dd", {
+          text:
+            (draft.kind === "limit" ? "限价 " : "市价 ") +
+            draft.timeInForce +
+            (draft.postOnly ? " · 只挂单" : ""),
+        }),
+        el("dt", {
+          text: draft.kind === "market" && buy ? "总花费上限" : "数量",
+        }),
+        el("dd", {
+          text:
+            draft.kind === "market" && buy
+              ? money(draft.quantity)
+              : number(draft.quantity) + " 股",
+        }),
+        el("dt", { text: buy ? "最高价格" : "最低价格" }),
+        el("dd", { text: cents(draft.price) }),
+        el("dt", { text: "当前可用余额" }),
+        el("dd", { text: money(preview.balance) }),
+        el("dt", { text: "当前可卖股数" }),
+        el("dd", { text: number(preview.availableShares) + " 股" }),
+        el("dt", { text: "盘口预估可成交" }),
+        el("dd", { text: number(preview.estimate.shares) + " 股" }),
+      ),
+      el("p", {
+        class: "inline-note",
+        text: "预览有效期 30 秒。成交量与均价会随盘口变化；限价单名义金额不含手续费，市价买入的总花费上限包含手续费。",
+      }),
+    );
+    dialog(
+      "确认" + (buy ? "买入" : "卖出"),
+      description,
+      "确认" + (buy ? "买入" : "卖出") + " " + preview.outcome,
+      async () => {
+        save("poly:pending-order", preview.id);
+        try {
+          const result = await post("confirm", { id: preview.id });
+          save("poly:pending-order", null);
+          showOrderResult(result);
+          $("#confirm-dialog").close();
+        } catch (error) {
+          if (
+            [
+              "order_unknown",
+              "request_timeout",
+              "worker_stopped",
+              "worker_unavailable",
+            ].includes(error.code) ||
+            error.name === "TimeoutError"
+          ) {
+            confirmationAction = async () => {
+              const result = await api(
+                "/api/trading/result?id=" + encodeURIComponent(preview.id),
+              );
+              if (!result)
+                throw new Error("暂时没有确定结果，请先核对挂单和成交");
+              save("poly:pending-order", null);
+              showOrderResult(result);
+              $("#confirm-dialog").close();
+            };
+            $("#submit-confirm").textContent = "查看提交结果";
+          } else save("poly:pending-order", null);
+          throw error;
+        } finally {
+          void refreshTrading();
+          void loadOrders();
+          void loadAccount();
+        }
+      },
+    );
+  } catch (error) {
+    $("#order-error").hidden = false;
+    $("#order-error").textContent = error.message;
+  } finally {
+    updateTicket(false);
+  }
+}
+function showOrderResult(result) {
+  if (!result.ok) {
+    toast("订单未接受：" + result.message);
+    return;
+  }
+  const labels = {
+    live: "已挂单",
+    matched: "已撮合，等待结算",
+    delayed: "已接受，等待延迟撮合",
+    unmatched: "未成交",
+  };
+  toast((labels[result.status] ?? result.status) + " · " + result.orderId);
+  $("#order-quantity").value = "";
+}
+async function refreshTrading() {
+  try {
+    state.trading = await api("/api/trading/status");
+  } catch (error) {
+    state.trading = { configured: false, enabled: false, error: error.message };
+  }
+  updateTicket(false);
+  renderUnresolved();
+}
+async function connectTrading() {
+  const buttons = [$("#connect-trading"), $("#settings-connect")];
+  buttons.forEach((b) => (b.disabled = true));
+  try {
+    state.trading = await post("connect");
+    toast("交易账户已连接");
+    $("#settings-dialog").close();
+    void loadOrders();
+    void loadAccount();
+  } catch (error) {
+    toast(error.message);
+    showSettings();
+  } finally {
+    buttons.forEach((b) => (b.disabled = false));
+    updateTicket();
+  }
+}
+function showSettings() {
+  const s = state.trading;
+  set(
+    $("#settings-content"),
+    el("p", {
+      class: "inline-note",
+      text: "看盘钱包：" + (state.config.walletAddress ?? "尚未设置"),
+    }),
+    el("p", {
+      class: "inline-note",
+      text: s?.account
+        ? "交易签名地址：" + s.account.signer
+        : "交易账户尚未连接",
+    }),
+    s?.error ? el("p", { class: "error", text: s.error }) : null,
+    el(
+      "ol",
+      { class: "setup-list" },
+      el(
+        "li",
+        {},
+        "在本机 ",
+        el("code", { text: ".env.trading" }),
+        " 配置已经获授权的签单密钥，钱包地址须与 .env 一致。",
+      ),
+      el(
+        "li",
+        {},
+        el("code", { text: "POLYMARKET_SIGNER_PRIVATE_KEY" }),
+        " 与 ",
+        el("code", { text: "POLYMARKET_WALLET_ADDRESS" }),
+        "。密钥只填写在本地文件中。",
+      ),
+      el(
+        "li",
+        {},
+        "设置 ",
+        el("code", { text: "POLYMARKET_ENABLE_TRADING=1" }),
+        "，重启服务后连接。",
+      ),
+    ),
+    el("p", {
+      class: "inline-note",
+      text: "邮箱登录账户需要可用的签名授权。Session Key 需要 Deposit Wallet owner 签名和已获准的 Builder 权限，不能只用邮箱或钱包地址下单。",
+    }),
+    el("a", {
+      href: "https://docs.polymarket.com/trading/session-keys",
+      target: "_blank",
+      rel: "noopener noreferrer",
+      text: "查看官方授权说明 ↗",
+    }),
+  );
+  $("#settings-connect").disabled = !s?.configured || !s?.enabled;
+  $("#settings-connect").textContent = s?.connected
+    ? "重新检查交易账户"
+    : "连接交易账户";
+  if (!$("#settings-dialog").open) $("#settings-dialog").showModal();
+}
+let accountRefreshing = false,
+  ordersRefreshing = false,
+  accountTimer;
+function scheduleAccountRefresh() {
+  clearTimeout(accountTimer);
+  accountTimer = setTimeout(() => {
+    void loadAccount();
+    void loadOrders();
+  }, 800);
+}
+async function loadAccount() {
+  if (accountRefreshing) return;
+  accountRefreshing = true;
+  try {
+    const data = await api("/api/positions");
+    state.positions = data.open ?? [];
+    state.accountError = null;
+    renderPositions($("#positions"), state.positions);
+    renderPositions($("#redeemable"), data.redeemable ?? []);
+    $("#redeemable-count").textContent = String(data.redeemable?.length ?? 0);
+    const sum = (key) =>
+      state.positions.reduce((a, p) => a + Number(p[key] ?? 0), 0);
+    set(
+      $("#account-summary"),
+      [
+        ["当前持仓", state.positions.length + " 个"],
+        ["持仓市值", money(sum("currentValue"))],
+        ["持仓总成本", money(sum("totalCost"))],
+        ["未实现盈亏", money(sum("unrealizedPnl"))],
+      ].map(([label, value]) =>
+        el(
+          "div",
+          { class: "metric" },
+          el("span", { text: label }),
+          el("strong", { text: value }),
+        ),
+      ),
+    );
+    renderDetailAccount();
+    updateTicket(false);
+  } catch (error) {
+    state.accountError = error.message;
+    showError($("#positions"), error);
+    renderDetailAccount();
+  } finally {
+    accountRefreshing = false;
+  }
+}
+function positionLink(p) {
+  return el("a", {
+    href: p.eventSlug
+      ? "#event/" +
+        encodeURIComponent(p.eventSlug) +
+        "?token=" +
+        encodeURIComponent(p.tokenId)
+      : "#account",
+    text: p.title,
+    onclick: (e) => {
+      e.preventDefault();
+      void openPosition(p);
+    },
+  });
+}
+async function openPosition(p) {
+  try {
+    if (p.eventSlug) {
+      const event = await api(
+        "/api/event?slug=" + encodeURIComponent(p.eventSlug),
+      );
+      const market = event.markets?.find((m) =>
+        arr(m.clobTokenIds).includes(p.tokenId),
+      );
+      location.hash = eventHref(event, market, p.tokenId);
+      return;
+    }
+    const market = await api(
+      "/api/market?conditionId=" + encodeURIComponent(p.conditionId),
+    );
+    const event = market.events?.[0];
+    if (event?.slug) location.hash = eventHref(event, market, p.tokenId);
+    else toast("此持仓缺少事件关联，请按市场名称搜索");
+  } catch (error) {
+    toast(error.message);
+  }
+}
+function renderPositions(node, positions) {
+  if (!state.config.walletAddress) {
+    empty(node, "尚未设置看盘钱包地址。");
+    return;
+  }
+  if (!positions.length) {
+    empty(node, "这里暂无持仓");
+    return;
+  }
+  set(
+    node,
+    table(
+      ["市场 / 结果", "数量", "均价", "现价", "市值", "盈亏"],
+      positions.map((p) =>
+        el(
+          "tr",
+          {},
+          cell(
+            el(
+              "div",
+              {},
+              positionLink(p),
+              el("div", { class: "muted", text: p.outcome }),
+            ),
+          ),
+          cell(number(p.size), "num"),
+          cell(cents(p.avgPrice), "num"),
+          cell(cents(p.currentPrice), "num"),
+          cell(money(p.currentValue), "num"),
+          cell(money(p.totalPnl), "num " + (p.totalPnl >= 0 ? "up" : "down")),
+        ),
+      ),
+    ),
+  );
+}
+async function loadOrders() {
+  if (ordersRefreshing) return;
+  ordersRefreshing = true;
+  try {
+    await refreshTrading();
+    if (!state.trading?.connected) {
+      state.orders = [];
+      state.ordersError = "连接交易账户后查看当前签名账户的挂单。";
+    } else {
+      state.orders = await api("/api/trading/orders");
+      state.ordersError = null;
+    }
+    renderOrders($("#orders"), state.orders);
+    renderDetailAccount();
+  } catch (error) {
+    state.ordersError = error.message;
+    showError($("#orders"), error);
+    renderDetailAccount();
+  } finally {
+    ordersRefreshing = false;
+  }
+}
+function renderOrders(node, orders) {
+  if (state.ordersError) {
+    empty(node, state.ordersError);
+    return;
+  }
+  if (!orders.length) {
+    empty(node, "暂无挂单");
+    return;
+  }
+  set(
+    node,
+    table(
+      ["结果 / 订单", "方向", "价格", "数量 / 已成交", "类型", "操作"],
+      orders.map((o) =>
+        el(
+          "tr",
+          {},
+          cell(
+            el(
+              "div",
+              {},
+              el("span", { text: o.outcome }),
+              el("div", { class: "muted mono", text: o.id.slice(0, 14) + "…" }),
+            ),
+          ),
+          cell(
+            o.side === "BUY" ? "买入" : "卖出",
+            o.side === "BUY" ? "up" : "down",
+          ),
+          cell(cents(o.price), "num"),
+          cell(number(o.originalSize) + " / " + number(o.sizeMatched), "num"),
+          cell(o.orderType),
+          cell(
+            el("button", {
+              class: "danger",
+              text: "撤单",
+              onclick: () => confirmCancel([o]),
+            }),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+function renderDetailAccount() {
+  if (state.view !== "detail") return;
+  if (state.accountError)
+    showError($("#detail-positions"), new Error(state.accountError));
+  else
+    renderPositions(
+      $("#detail-positions"),
+      state.positions.filter(
+        (p) => p.conditionId === state.market?.conditionId,
+      ),
+    );
+  renderOrders(
+    $("#detail-orders"),
+    state.orders.filter((o) => o.conditionId === state.market?.conditionId),
+  );
+}
+function confirmCancel(orders) {
+  if (!orders.length) {
+    toast("没有可撤销的挂单");
+    return;
+  }
+  const ids = orders.map((o) => o.id);
+  dialog(
+    "确认撤单",
+    el("p", {
+      text: "撤销当前列表中的 " + ids.length + " 笔挂单。已成交部分不会撤回。",
+    }),
+    "确认撤销 " + ids.length + " 笔",
+    async () => {
+      const result = await post("cancel", { ids });
+      const failed = Object.keys(
+        result.notCanceled ?? result.not_canceled ?? {},
+      ).length;
+      toast(
+        "已撤销 " +
+          (result.canceled?.length ?? 0) +
+          " 笔" +
+          (failed ? "，" + failed + " 笔未撤销" : ""),
+      );
+      $("#confirm-dialog").close();
+      void loadOrders();
+    },
+  );
+}
+function renderUnresolved() {
+  const entries = state.trading?.unresolved ?? [];
+  set(
+    $("#unresolved"),
+    entries.map((entry) =>
+      el(
+        "div",
+        { class: "error" },
+        el("p", {
+          text:
+            "有一笔订单结果不确定（" +
+            date(entry.at / 1000) +
+            "）。请核对本终端与官网的挂单、成交和持仓。",
+        }),
+        el("button", {
+          text: "我已核对这笔订单",
+          onclick: () =>
+            dialog(
+              "确认已人工核对",
+              el("p", {
+                text: "只有确认这笔请求的实际成交和挂单情况后再继续。此操作不会撤单，也不会重新下单，只解除新订单锁定。",
+              }),
+              "已核对，解除锁定",
+              async () => {
+                state.trading = await post("acknowledge", { id: entry.id });
+                save("poly:pending-order", null);
+                $("#confirm-dialog").close();
+                renderUnresolved();
+                updateTicket();
+              },
+            ),
+        }),
+      ),
+    ),
+  );
+}
+async function loadActivity(reset) {
+  try {
+    const page = await api(
+      "/api/activity" +
+        (!reset && state.activityCursor
+          ? "?cursor=" + encodeURIComponent(state.activityCursor)
+          : ""),
+    );
+    state.activity = reset ? page.data : [...state.activity, ...page.data];
+    state.activityCursor = page.nextCursor;
+    $("#more-activity").hidden = !page.hasMore || !page.nextCursor;
+    if (!state.activity.length) {
+      empty($("#activity"), "暂无账户活动");
+      return;
+    }
+    set(
+      $("#activity"),
+      table(
+        ["时间", "类型", "市场", "结果", "数量", "金额"],
+        state.activity.map((a) =>
+          el(
+            "tr",
+            {},
+            cell(date(a.timestamp)),
+            cell(a.type),
+            cell(a.title),
+            cell(a.outcome),
+            cell(number(a.size), "num"),
+            cell(money(a.usdcSize), "num"),
+          ),
+        ),
+      ),
+    );
+  } catch (error) {
+    showError($("#activity"), error);
+  }
+}
+let tradesLoading = false;
+async function loadTrades(reset) {
+  if (tradesLoading) return;
+  tradesLoading = true;
+  try {
+    const page = await api(
+      "/api/trades" +
+        (!reset && state.tradesCursor
+          ? "?cursor=" + encodeURIComponent(state.tradesCursor)
+          : ""),
+    );
+    state.trades = reset ? page.data : [...state.trades, ...page.data];
+    state.tradesCursor = page.nextCursor;
+    $("#more-trades").hidden = !page.hasMore || !page.nextCursor;
+    if (!state.trades.length) {
+      empty($("#trades"), "暂无成交");
+      return;
+    }
+    set(
+      $("#trades"),
+      table(
+        ["时间", "市场", "结果", "方向", "价格", "数量"],
+        state.trades.map((t) =>
+          el(
+            "tr",
+            {},
+            cell(date(t.timestamp)),
+            cell(t.title),
+            cell(t.outcome),
+            cell(
+              t.side === "BUY" ? "买入" : "卖出",
+              t.side === "BUY" ? "up" : "down",
+            ),
+            cell(cents(t.price), "num"),
+            cell(number(t.size), "num"),
+          ),
+        ),
+      ),
+    );
+  } catch (error) {
+    showError($("#trades"), error);
+  } finally {
+    tradesLoading = false;
+  }
+}
+
+$("#search-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  state.query = $("#search").value.trim();
+  setSearchContext();
+  void loadMarkets(true);
+});
+$("#sort").addEventListener("change", () => {
+  state.sort = $("#sort").value;
+  void loadMarkets(true);
+});
+$("#refresh-markets").addEventListener("click", () => loadMarkets(true));
+$("#load-more").addEventListener("click", () => loadMarkets(false));
+$("#favorite-detail").addEventListener("click", () => {
+  if (state.event) toggleFavorite(state.event);
+});
+$("#outcome-filter").addEventListener("input", renderOutcomes);
+$("#intervals").addEventListener("click", (e) => {
+  const button = e.target.closest("[data-interval]");
+  if (!button) return;
+  state.interval = button.dataset.interval;
+  for (const b of all("#intervals button"))
+    b.classList.toggle("selected", b === button);
+  void loadHistory();
+});
+$("#side-tabs").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-side]");
+  if (!b) return;
+  state.side = b.dataset.side;
+  state.priceEdited = false;
+  for (const n of all("#side-tabs button"))
+    n.classList.toggle("selected", n === b);
+  updateOrderKind();
+});
+$("#order-kind").addEventListener("change", () => {
+  state.priceEdited = false;
+  updateOrderKind();
+});
+$("#order-tif").addEventListener("change", () => {
+  $("#expiry-field").hidden = $("#order-tif").value !== "GTD";
+  $("#order-expiry").required = !$("#expiry-field").hidden;
+});
+$("#order-price").addEventListener("input", () => {
+  state.priceEdited = true;
+  updateEstimate();
+});
+$("#order-quantity").addEventListener("input", updateEstimate);
+$("#quick-sizes").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-size]");
+  if (b) {
+    $("#order-quantity").value = b.dataset.size;
+    updateEstimate();
+  }
+});
+$("#order-form").addEventListener("submit", previewOrder);
+$("#connect-trading").addEventListener("click", connectTrading);
+$("#settings-connect").addEventListener("click", connectTrading);
+$("#settings").addEventListener("click", () => {
+  void refreshTrading().then(showSettings);
+});
+$("#abort-confirm").addEventListener("click", () =>
+  $("#confirm-dialog").close(),
+);
+$("#submit-confirm").addEventListener("click", async () => {
+  if (!confirmationAction) return;
+  $("#submit-confirm").disabled = true;
+  $("#abort-confirm").disabled = true;
+  $("#confirm-error").hidden = true;
+  try {
+    await confirmationAction();
+  } catch (error) {
+    $("#confirm-error").textContent = error.message;
+    $("#confirm-error").hidden = false;
+  } finally {
+    $("#submit-confirm").disabled = false;
+    $("#abort-confirm").disabled = false;
+  }
+});
+$("#confirm-dialog").addEventListener("cancel", (e) => {
+  if ($("#submit-confirm").disabled) e.preventDefault();
+});
+$("#refresh-account").addEventListener("click", () => {
+  void loadAccount();
+  void loadOrders();
+  void loadActivity(true);
+});
+$("#refresh-detail-account").addEventListener("click", () => {
+  void loadAccount();
+  void loadOrders();
+});
+$("#cancel-visible").addEventListener("click", () =>
+  confirmCancel(state.orders),
+);
+$("#more-activity").addEventListener("click", () => loadActivity(false));
+$("#refresh-trades").addEventListener("click", () => {
+  state.browseTrades = false;
+  void loadTrades(true);
+});
+$("#more-trades").addEventListener("click", () => {
+  state.browseTrades = true;
+  void loadTrades(false);
+});
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  $("#theme").textContent = theme === "dark" ? "浅色" : "深色";
+}
+applyTheme(readSaved("poly:theme", "dark"));
+$("#theme").addEventListener("click", () => {
+  const theme =
+    document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  save("poly:theme", theme);
+  applyTheme(theme);
+});
+window.addEventListener("hashchange", route);
+setInterval(() => {
+  if (document.hidden) return;
+  renderConnection();
+  if (state.view === "trades" && !state.browseTrades) void loadTrades(true);
+  if (state.view === "detail" || state.view === "account") {
+    void loadOrders();
+  }
+}, 10000);
+setInterval(() => {
+  if (document.hidden) return;
+  if (state.token) {
+    void loadSnapshot(state.token);
+    void loadHistory(true);
+  }
+  if (state.view === "detail" || state.view === "account") void loadAccount();
+}, 30000);
+async function init() {
+  $("#search").value = state.query;
+  $("#sort").value = state.sort;
+  setSearchContext();
+  try {
+    state.config = await api("/api/config");
+    $("#settings").textContent = state.config.walletAddress
+      ? state.config.walletAddress.slice(0, 6) +
+        "…" +
+        state.config.walletAddress.slice(-4)
+      : "账户设置";
+  } catch (error) {
+    toast(error.message);
+  }
+  connectWs();
+  void categories();
+  void refreshTrading();
+  await route();
+  const pending = readSaved("poly:pending-order", null);
+  if (pending) {
+    try {
+      const result = await api(
+        "/api/trading/result?id=" + encodeURIComponent(pending),
+      );
+      if (result) {
+        showOrderResult(result);
+        save("poly:pending-order", null);
+      } else toast("有一次提交尚未确认，请先核对挂单和成交");
+    } catch (error) {
+      toast(error.message);
+    }
+  }
+}
+void init();

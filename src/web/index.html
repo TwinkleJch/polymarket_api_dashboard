@@ -1,120 +1,307 @@
-<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Polymarket 控制台</title>
-<link rel="stylesheet" href="/style.css">
-</head>
-<body>
-
-<header class="topbar">
-  <div class="brand">
-    <span class="dot" id="conn-dot"></span>
-    <strong>Polymarket 控制台</strong>
-  </div>
-  <nav class="tabs" id="tabs">
-    <button class="tab active" data-view="markets">市场</button>
-    <button class="tab" data-view="detail">详情</button>
-    <button class="tab" data-view="account">账户</button>
-    <button class="tab" data-view="trades">成交</button>
-  </nav>
-  <div class="status">
-    <span id="wallet" class="mono dim"></span>
-  </div>
-</header>
-
-<main>
-
-<!-- ───────────────────────────── 市场浏览器 ───────────────────────────── -->
-<section class="view active" id="view-markets">
-  <div class="toolbar">
-    <input type="search" id="search-input" placeholder="搜索市场…（回车）" autocomplete="off">
-    <select id="sort-select">
-      <option value="volume24hr">24h 成交量</option>
-      <option value="volume">总成交量</option>
-      <option value="liquidity">流动性</option>
-      <option value="endDate">结束时间</option>
-    </select>
-    <input type="text" id="tag-input" placeholder="分类 slug，如 politics" autocomplete="off">
-    <label class="check"><input type="checkbox" id="tradeable-only"> 只看可交易</label>
-    <button id="refresh-markets" class="btn">刷新</button>
-  </div>
-  <div id="markets-list" class="list"></div>
-</section>
-
-<!-- ───────────────────────────── 市场详情 ───────────────────────────── -->
-<section class="view" id="view-detail">
-  <div id="detail-empty" class="empty">从「市场」页点一个市场，或在这里搜索进入。</div>
-  <div id="detail-body" hidden>
-    <div class="detail-head">
-      <h2 id="detail-title"></h2>
-      <div id="detail-meta" class="meta"></div>
-    </div>
-    <div class="detail-grid">
-      <div class="panel book-panel">
-        <h3>实时盘口</h3>
-        <div id="book"></div>
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="dark light" />
+    <title>Polymarket · 交易终端</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="#markets"
+        ><b class="brand-mark">P</b
+        ><span>Polymarket<small>个人交易终端</small></span></a
+      >
+      <nav aria-label="主导航">
+        <a href="#markets" data-nav="markets">市场</a
+        ><a href="#favorites" data-nav="favorites">自选</a
+        ><a href="#account" data-nav="account">持仓与挂单</a
+        ><a href="#trades" data-nav="trades">成交流水</a>
+      </nav>
+      <div class="header-status">
+        <span id="connection" class="connection">行情连接中</span
+        ><button id="theme" class="quiet" aria-label="切换配色">浅色</button
+        ><button id="settings" class="account-pill">账户设置</button>
       </div>
-      <div class="panel">
-        <h3>价格历史</h3>
-        <div class="chart-controls">
-          <select id="history-interval">
-            <option value="1h">1 小时</option>
-            <option value="6h">6 小时</option>
-            <option value="1d" selected>1 天</option>
-            <option value="1w">1 周</option>
-            <option value="1m">1 月</option>
-            <option value="max">全部</option>
-          </select>
+    </header>
+    <div id="toast" role="status" aria-live="polite" hidden></div>
+    <main>
+      <section id="view-markets" class="view">
+        <div class="page-heading">
+          <div>
+            <span class="eyebrow" id="market-kicker">发现机会</span>
+            <h1 id="market-title">市场</h1>
+          </div>
+          <span id="market-count" class="muted"></span>
         </div>
-        <div id="chart"></div>
+        <form id="search-form" class="market-toolbar">
+          <label class="search"
+            ><span>搜索</span
+            ><input
+              id="search"
+              type="search"
+              placeholder="事件、人物、球队或关键词"
+              autocomplete="off"
+              maxlength="200"
+            /><button type="submit">搜索</button></label
+          ><label class="sort"
+            >排序<select id="sort">
+              <option value="volume24hr">24h 成交量</option>
+              <option value="volume">累计成交量</option>
+              <option value="liquidity">流动性</option>
+              <option value="endDate">即将结束</option>
+              <option value="createdAt">最新上线</option>
+            </select></label
+          ><button type="button" id="refresh-markets" class="quiet">
+            刷新
+          </button>
+        </form>
+        <nav id="categories" class="categories" aria-label="市场分类">
+          <button class="selected" data-category="">全部</button>
+        </nav>
+        <div id="search-context" class="inline-note" hidden></div>
+        <div id="markets-list" class="market-grid" aria-live="polite"></div>
+        <div class="pagination">
+          <button id="load-more" hidden>加载更多市场</button>
+        </div>
+      </section>
+      <section id="view-detail" class="view" hidden>
+        <div class="detail-top">
+          <a href="#markets" class="back">← 返回市场</a
+          ><button id="favorite-detail" class="quiet">加入自选</button>
+        </div>
+        <div id="detail-heading"></div>
+        <div id="detail-error" class="error" hidden></div>
+        <div class="terminal-layout">
+          <aside class="outcomes-pane">
+            <div class="pane-title">
+              <h2>事件结果</h2>
+              <span id="outcomes-count" class="muted"></span>
+            </div>
+            <input
+              id="outcome-filter"
+              type="search"
+              placeholder="筛选事件中的市场"
+              aria-label="筛选事件中的市场"
+            />
+            <div id="outcomes"></div>
+          </aside>
+          <div class="analysis-pane">
+            <section class="chart-pane">
+              <div class="pane-title">
+                <div>
+                  <h2 id="selected-title">选择市场</h2>
+                  <div id="selected-price" class="selected-price">--</div>
+                </div>
+                <div id="outcome-tabs" class="segmented"></div>
+              </div>
+              <div class="chart-toolbar">
+                <div id="intervals" class="intervals">
+                  <button data-interval="1h">1H</button
+                  ><button data-interval="6h">6H</button
+                  ><button data-interval="1d" class="selected">1D</button
+                  ><button data-interval="1w">1W</button
+                  ><button data-interval="1m">1M</button
+                  ><button data-interval="max">全部</button>
+                </div>
+                <span id="chart-hover" class="muted"></span>
+              </div>
+              <div id="chart" class="chart"></div>
+            </section>
+            <section class="book-pane">
+              <div class="pane-title">
+                <h2>订单簿</h2>
+                <span id="book-status" class="muted">等待行情</span>
+              </div>
+              <div id="book"></div>
+            </section>
+            <details class="rules">
+              <summary>市场规则与结算依据</summary>
+              <p id="rules-text"></p>
+              <a
+                id="rules-source"
+                target="_blank"
+                rel="noopener noreferrer"
+                hidden
+                >查看结算来源 ↗</a
+              >
+            </details>
+          </div>
+          <aside class="ticket-pane">
+            <div class="pane-title">
+              <h2>下单</h2>
+              <span id="ticket-state" class="muted">未连接</span>
+            </div>
+            <div id="ticket-outcome" class="ticket-outcome"></div>
+            <div id="side-tabs" class="side-tabs">
+              <button data-side="BUY" class="selected buy">买入</button
+              ><button data-side="SELL" class="sell">卖出</button>
+            </div>
+            <form id="order-form">
+              <label
+                >订单类型<select id="order-kind">
+                  <option value="limit">限价单</option>
+                  <option value="market">市价单</option>
+                </select></label
+              ><label
+                ><span id="price-label">限价（¢）</span>
+                <div class="input-unit">
+                  <input
+                    id="order-price"
+                    type="number"
+                    min="0.001"
+                    max="99.999"
+                    step="0.1"
+                    required
+                  /><span>¢</span>
+                </div></label
+              ><label
+                ><span id="quantity-label">数量（股）</span>
+                <div class="input-unit">
+                  <input
+                    id="order-quantity"
+                    type="number"
+                    min="0.000001"
+                    max="1000000"
+                    step="any"
+                    required
+                    placeholder="0"
+                  /><span id="quantity-unit">股</span>
+                </div></label
+              >
+              <div id="quick-sizes" class="quick-sizes">
+                <button type="button" data-size="10">10</button
+                ><button type="button" data-size="50">50</button
+                ><button type="button" data-size="100">100</button>
+              </div>
+              <label
+                >有效方式<select id="order-tif">
+                  <option value="GTC">GTC · 撤销前有效</option>
+                  <option value="GTD">GTD · 指定到期</option>
+                </select></label
+              ><label id="expiry-field" hidden
+                >到期时间<input
+                  id="order-expiry"
+                  type="datetime-local" /></label
+              ><label class="check" id="post-only-field"
+                ><input
+                  id="order-post-only"
+                  type="checkbox"
+                />只挂单（Post-only）</label
+              >
+              <dl id="order-estimate" class="estimate"></dl>
+              <p id="ticket-position" class="inline-note"></p>
+              <p id="trade-notice" class="inline-note"></p>
+              <button type="button" id="connect-trading" class="secondary">
+                连接交易账户</button
+              ><button
+                id="preview-order"
+                type="submit"
+                class="primary"
+                disabled
+              >
+                预览买入订单
+              </button>
+              <p id="order-error" class="error" role="alert" hidden></p>
+            </form>
+            <p class="ticket-footnote">
+              金额以 pUSD 计。市价单使用价格保护；预览后需再次确认。
+            </p>
+          </aside>
+        </div>
+        <section class="workspace-account">
+          <div class="pane-title">
+            <h2>当前市场 · 持仓与挂单</h2>
+            <button id="refresh-detail-account" class="quiet">刷新</button>
+          </div>
+          <div id="detail-positions"></div>
+          <div id="detail-orders"></div>
+        </section>
+      </section>
+      <section id="view-account" class="view" hidden>
+        <div class="page-heading">
+          <div>
+            <span class="eyebrow">账户</span>
+            <h1>持仓与挂单</h1>
+          </div>
+          <button id="refresh-account" class="quiet">刷新账户</button>
+        </div>
+        <div id="account-summary" class="account-metrics"></div>
+        <section class="data-section">
+          <div class="pane-title">
+            <h2>当前持仓</h2>
+            <span class="muted">点击市场可查看或交易</span>
+          </div>
+          <div id="positions"></div>
+        </section>
+        <section class="data-section">
+          <div class="pane-title">
+            <h2>挂单</h2>
+            <button id="cancel-visible" class="quiet danger">
+              撤销当前列表挂单
+            </button>
+          </div>
+          <p class="inline-note">
+            仅显示当前签名账户的订单；官网或其他 Session Key
+            的挂单可能不在此列表中。
+          </p>
+          <div id="orders"></div>
+          <div id="unresolved"></div>
+        </section>
+        <details class="data-section">
+          <summary>已结算未赎回 <span id="redeemable-count"></span></summary>
+          <div id="redeemable"></div>
+        </details>
+        <section class="data-section">
+          <h2>账户活动</h2>
+          <div id="activity"></div>
+          <button id="more-activity" hidden>更多活动</button>
+        </section>
+      </section>
+      <section id="view-trades" class="view" hidden>
+        <div class="page-heading">
+          <div>
+            <span class="eyebrow">市场动态</span>
+            <h1>全市场成交</h1>
+          </div>
+          <button id="refresh-trades" class="quiet">刷新</button>
+        </div>
+        <p class="inline-note">
+          每 10 秒更新最新成交。浏览历史时暂停自动刷新。
+        </p>
+        <div id="trades"></div>
+        <button id="more-trades" hidden>更多成交</button>
+      </section>
+    </main>
+    <footer>
+      <span>Polymarket 数据 · 本地终端</span
+      ><span id="last-update">等待数据</span>
+    </footer>
+    <dialog id="confirm-dialog">
+      <form method="dialog">
+        <div class="dialog-heading">
+          <h2 id="confirm-title">确认订单</h2>
+          <button aria-label="关闭">×</button>
+        </div>
+      </form>
+      <div id="confirmation"></div>
+      <p id="confirm-error" class="error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button id="abort-confirm">返回修改</button
+        ><button id="submit-confirm" class="primary">确认提交</button>
       </div>
-    </div>
-    <div class="panel">
-      <h3>结果 / token</h3>
-      <div id="detail-outcomes"></div>
-    </div>
-  </div>
-</section>
-
-<!-- ───────────────────────────── 账户 ───────────────────────────── -->
-<section class="view" id="view-account">
-  <div class="toolbar">
-    <button id="refresh-account" class="btn">刷新</button>
-    <span id="account-summary" class="dim"></span>
-  </div>
-  <div class="panel">
-    <h3>持仓</h3>
-    <div id="positions"></div>
-    <div id="redeem-note"></div>
-  </div>
-  <div class="panel" id="redeemable-panel" hidden>
-    <h3>
-      已结算未赎回
-      <span id="redeemable-count" class="dim"></span>
-    </h3>
-    <p class="hint" id="redeemable-hint"></p>
-    <div id="redeemable"></div>
-  </div>
-  <div class="panel">
-    <h3>活动记录</h3>
-    <div id="activity"></div>
-  </div>
-</section>
-
-<!-- ───────────────────────────── 全市场成交 ───────────────────────────── -->
-<section class="view" id="view-trades">
-  <div class="toolbar">
-    <label class="check"><input type="checkbox" id="trades-live" checked> 自动刷新（10s）</label>
-    <input type="number" id="trades-min" placeholder="最小成交额" class="num">
-    <button id="refresh-trades" class="btn">刷新</button>
-  </div>
-  <div id="trades-list"></div>
-</section>
-
-</main>
-
-<script type="module" src="/app.js"></script>
-</body>
+    </dialog>
+    <dialog id="settings-dialog">
+      <form method="dialog">
+        <div class="dialog-heading">
+          <h2>交易账户</h2>
+          <button aria-label="关闭">×</button>
+        </div>
+      </form>
+      <div id="settings-content"></div>
+      <button id="settings-connect" class="primary">连接交易账户</button>
+    </dialog>
+    <script type="module" src="/app.js"></script>
+  </body>
 </html>
