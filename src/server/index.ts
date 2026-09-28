@@ -8,15 +8,12 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { WebSocketServer, WebSocket } from "ws";
-import { loadReadonlyConfig, ENDPOINTS } from "../core/config.js";
+import { loadReadonlyConfig } from "../core/config.js";
 import { MarketStream, type StreamEvent } from "../core/stream.js";
 import {
-  listEvents,
-  search,
   getEventById,
   getEventBySlug,
   getMarketByConditionId,
-  type MarketSort,
 } from "../core/gamma.js";
 import {
   getPriceHistory,
@@ -29,7 +26,13 @@ import {
   listTrades,
   valuableRedeemable,
 } from "../core/account.js";
-import { requestJson } from "../core/http.js";
+import {
+  getCategories,
+  getCategoryTags,
+  listDiscoveryEvents,
+  localizeRows,
+  searchDiscovery,
+} from "../core/discovery.js";
 import { redactString } from "../core/redact.js";
 import { logger } from "../core/logger.js";
 import { TradingError } from "../trading/domain.js";
@@ -94,7 +97,6 @@ export class Server {
   private heartbeat?: NodeJS.Timeout;
   private token = randomBytes(32).toString("hex");
   private trading: Pick<TradingBridge, "request" | "close">;
-  private categoryCache?: { expires: number; value: unknown };
   constructor(
     private readonly options: ServerOptions,
     deps: { stream?: Server["stream"]; trading?: Server["trading"] } = {},
@@ -288,6 +290,7 @@ export class Server {
         return;
       }
       const url = new URL(req.url ?? "/", "http://" + req.headers.host);
+      const locale = url.searchParams.get("locale") === "en" ? "en" : "zh";
       const p = url.pathname,
         q = url.searchParams;
       if (req.method !== "GET") {
@@ -364,75 +367,58 @@ export class Server {
         return;
       }
       if (p === "/api/categories") {
-        if (!this.categoryCache || this.categoryCache.expires < Date.now()) {
-          const categories = [
-            ["politics", "政治"],
-            ["sports", "体育"],
-            ["crypto", "加密货币"],
-            ["economics", "经济"],
-            ["finance", "金融"],
-            ["tech", "科技"],
-            ["culture", "文化"],
-            ["world", "国际"],
-          ];
-          const values = await Promise.all(
-            categories.map(async ([slug, label]) => {
-              try {
-                const tag = await requestJson<{ id: string }>(
-                  ENDPOINTS.gamma + "/tags/slug/" + slug,
-                  { maxRetries: 0 },
-                );
-                return { id: tag.id, slug, label };
-              } catch {
-                return null;
-              }
-            }),
-          );
-          this.categoryCache = {
-            expires: Date.now() + 3600_000,
-            value: values.filter(Boolean),
-          };
-        }
-        json(res, 200, this.categoryCache.value);
+        json(res, 200, await getCategories(locale));
+        return;
+      }
+      if (p === "/api/category-tags") {
+        const category = q.get("category") ?? "all";
+        if (!/^[a-z0-9-]{1,100}$/.test(category))
+          throw new TradingError("分类无效");
+        json(res, 200, await getCategoryTags(category, locale));
         return;
       }
       if (p === "/api/markets") {
-        const limit = Math.max(1, integer(q.get("limit"), 24, 50));
-        const offset = integer(q.get("offset"), 0, 100_000);
-        const allowed = [
-          "volume24hr",
-          "volume",
-          "liquidity",
-          "endDate",
-          "createdAt",
-        ];
-        const order = allowed.includes(q.get("order") ?? "")
-          ? q.get("order")!
-          : "volume24hr";
-        const events = await listEvents({
-          limit,
-          offset,
-          order: order as MarketSort,
-          ascending: order === "endDate",
-          activeOnly: q.get("closed") !== "1",
-          ...(q.get("tag") ? { tagId: q.get("tag")! } : {}),
-        });
-        json(res, 200, {
-          events,
-          hasMore: events.length === limit,
-          nextOffset: offset + limit,
-        });
+        const category = q.get("category") ?? "all",
+          tag = q.get("tag") ?? "";
+        if (
+          !/^[a-z0-9-]{1,100}$/.test(category) ||
+          (tag && !/^[a-z0-9-]{1,100}$/.test(tag))
+        )
+          throw new TradingError("分类无效");
+        const recurrence = q.get("recurrence") ?? "none";
+        if (
+          !["none", "all", "daily", "weekly", "monthly", "annual"].includes(
+            recurrence,
+          )
+        )
+          throw new TradingError("周期无效");
+        const cursor = q.get("cursor") ?? undefined;
+        if (cursor && cursor.length > 4000)
+          throw new TradingError("分页游标无效");
+        json(
+          res,
+          200,
+          await listDiscoveryEvents({
+            locale,
+            category,
+            tag,
+            order: q.get("order") ?? undefined,
+            cursor,
+            limit: Math.max(1, integer(q.get("limit"), 24, 50)),
+            recurrence,
+          }),
+        );
         return;
       }
       if (p === "/api/search") {
         const term = q.get("q")?.trim();
         if (!term || term.length > 200)
           throw new TradingError("请输入 1 到 200 个字符");
-        const result = await search(term, {
-          limitPerType: 24,
-          page: Math.max(1, integer(q.get("page"), 1, 1000)),
-          eventsStatus: "active",
-        });
+        const result = await searchDiscovery(
+          term,
+          locale,
+          Math.max(1, integer(q.get("page"), 1, 1000)),
+        );
         json(res, 200, result);
         return;
       }
@@ -443,15 +429,19 @@ export class Server {
           res,
           200,
           q.get("id")
-            ? await getEventById(q.get("id")!)
-            : await getEventBySlug(q.get("slug")!),
+            ? await getEventById(q.get("id")!, locale)
+            : await getEventBySlug(q.get("slug")!, locale),
         );
         return;
       }
       if (p === "/api/market") {
         if (!/^0x[0-9a-fA-F]{64}$/.test(q.get("conditionId") ?? ""))
           throw new TradingError("市场标识无效");
-        json(res, 200, await getMarketByConditionId(q.get("conditionId")!));
+        json(
+          res,
+          200,
+          await getMarketByConditionId(q.get("conditionId")!, locale),
+        );
         return;
       }
       if (p === "/api/book" || p === "/api/history") {
@@ -475,9 +465,10 @@ export class Server {
       }
       const wallet = loadReadonlyConfig().walletAddress;
       if (p === "/api/positions") {
-        const all = wallet
+        const raw = wallet
           ? await fetchAllPositions({ user: wallet, includeRedeemable: true })
           : [];
+        const all = await localizeRows(raw, locale);
         const redeemable = all.filter((v) => v.status === "REDEEMABLE");
         json(res, 200, {
           open: all.filter((v) => v.status !== "REDEEMABLE"),
@@ -495,7 +486,10 @@ export class Server {
                 user: wallet,
                 limit: 50,
                 cursor: q.get("cursor") ?? undefined,
-              })
+              }).then(async (page) => ({
+                ...page,
+                data: await localizeRows(page.data, locale),
+              }))
             : { data: [], hasMore: false },
         );
         return;
@@ -504,7 +498,13 @@ export class Server {
         json(
           res,
           200,
-          await listTrades({ limit: 50, cursor: q.get("cursor") ?? undefined }),
+          await listTrades({
+            limit: 50,
+            cursor: q.get("cursor") ?? undefined,
+          }).then(async (page) => ({
+            ...page,
+            data: await localizeRows(page.data, locale),
+          })),
         );
         return;
       }

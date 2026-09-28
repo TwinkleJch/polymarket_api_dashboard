@@ -143,9 +143,31 @@ function cell(value, cls = "") {
   return el("td", { class: cls }, value ?? "--");
 }
 const savedFavorites = readSaved("poly:favorites", []);
-const browse = readSaved("poly:browse", {});
+const browse = readSaved("poly:browse:v2", {});
+const marketLocale = readSaved("poly:locale", "zh") === "en" ? "en" : "zh";
+function outcomeLabel(value) {
+  return marketLocale === "zh"
+    ? ({
+        yes: "是",
+        no: "否",
+        up: "上涨",
+        down: "下跌",
+        draw: "平局",
+        over: "高于",
+        under: "低于",
+      }[String(value).toLowerCase()] ?? value)
+    : value;
+}
 const state = {
   config: {},
+  locale: marketLocale,
+  cursor: null,
+  subtag: typeof browse.subtag === "string" ? browse.subtag : "",
+  recurrence: ["none", "all", "daily", "weekly", "monthly", "annual"].includes(
+    browse.recurrence,
+  )
+    ? browse.recurrence
+    : "none",
   view: "markets",
   events: [],
   favorites: Array.isArray(savedFavorites)
@@ -153,14 +175,18 @@ const state = {
         .filter((v) => v && typeof v.slug === "string")
         .slice(0, 300)
     : [],
-  category: typeof browse?.category === "string" ? browse.category : "",
+  category: typeof browse?.category === "string" ? browse.category : "new",
   query: typeof browse?.query === "string" ? browse.query : "",
-  sort: ["volume24hr", "volume", "liquidity", "createdAt", "endDate"].includes(
-    browse?.sort,
-  )
+  sort: [
+    "volume24hr",
+    "volume",
+    "liquidity",
+    "createdAt",
+    "endDate",
+    "startDate",
+  ].includes(browse?.sort)
     ? browse.sort
     : "volume24hr",
-  offset: 0,
   page: 1,
   hasMore: false,
   listGeneration: 0,
@@ -189,8 +215,10 @@ const state = {
 };
 let confirmationAction = null;
 async function api(url, options = {}) {
+  const endpoint = new URL(url, location.origin);
+  if (!options.method) endpoint.searchParams.set("locale", state.locale);
   const signal = AbortSignal.timeout(options.method ? 50000 : 30000);
-  const response = await fetch(url, {
+  const response = await fetch(endpoint, {
     ...options,
     signal,
     headers: {
@@ -247,6 +275,12 @@ function eventHref(event, market, token) {
     (params.size ? "?" + params : "")
   );
 }
+function marketLabel(market, event = state.event) {
+  return (
+    market.groupItemTitle ||
+    (event?.markets?.length === 1 ? event.title : market.question)
+  );
+}
 function activeMarkets(event) {
   return (event.markets ?? []).filter(
     (m) => !m.closed && !m.archived && m.active !== false,
@@ -254,6 +288,7 @@ function activeMarkets(event) {
 }
 function renderMarkets() {
   const grid = $("#markets-list");
+  $("#load-more").hidden = !state.hasMore;
   if (!state.events.length) {
     empty(
       grid,
@@ -303,7 +338,7 @@ function renderMarkets() {
                 outcomes.map((o, i) =>
                   el("button", {
                     class: "outcome-quote" + (i ? " no" : ""),
-                    text: o + " " + cents(prices[i]),
+                    text: outcomeLabel(o) + " " + cents(prices[i]),
                     onclick: () =>
                       (location.hash = eventHref(event, m, tokens[i])),
                   }),
@@ -314,7 +349,7 @@ function renderMarkets() {
               { class: "option-row" },
               el("a", {
                 href: eventHref(event, m),
-                text: m.groupItemTitle || m.question,
+                text: marketLabel(m, event),
                 title: m.question,
               }),
               el("span", { class: "option-price", text: pct(prices[0]) }),
@@ -341,14 +376,16 @@ function renderMarkets() {
   $("#load-more").hidden = !state.hasMore;
 }
 async function loadMarkets(reset = true) {
-  save("poly:browse", {
+  save("poly:browse:v2", {
+    subtag: state.subtag,
+    recurrence: state.recurrence,
     category: state.category,
     query: state.query,
     sort: state.sort,
   });
   const generation = ++state.listGeneration;
   if (reset) {
-    state.offset = 0;
+    state.cursor = null;
     state.page = 1;
     set(
       $("#markets-list"),
@@ -378,6 +415,8 @@ async function loadMarkets(reset = true) {
           new URLSearchParams({ q: state.query, page: String(state.page) }),
       );
       events = data.events ?? [];
+      if (generation === state.listGeneration && data.notice)
+        $("#search-context").textContent = data.notice;
       hasMore =
         data.pagination?.hasMore ??
         data.pagination?.has_more ??
@@ -387,13 +426,16 @@ async function loadMarkets(reset = true) {
         "/api/markets?" +
           new URLSearchParams({
             limit: "24",
-            offset: String(state.offset),
+            category: state.category,
+            recurrence: state.recurrence,
+            ...(state.cursor ? { cursor: state.cursor } : {}),
             order: state.sort,
-            ...(state.category ? { tag: state.category } : {}),
+            ...(state.subtag ? { tag: state.subtag } : {}),
           }),
       );
       events = data.events;
       hasMore = data.hasMore;
+      if (generation === state.listGeneration) state.cursor = data.nextCursor;
     }
     if (generation !== state.listGeneration) return;
     state.events = reset
@@ -404,7 +446,6 @@ async function loadMarkets(reset = true) {
           ).values(),
         ];
     state.hasMore = hasMore;
-    state.offset += 24;
     state.page++;
     renderMarkets();
     $("#last-update").textContent =
@@ -418,43 +459,86 @@ async function loadMarkets(reset = true) {
     if (generation === state.listGeneration) $("#load-more").disabled = false;
   }
 }
+function selectCategory(slug) {
+  state.category = slug;
+  state.subtag = "";
+  state.query = "";
+  $("#search").value = "";
+  setSearchContext();
+  for (const button of all("#categories button"))
+    button.classList.toggle("selected", button.dataset.category === slug);
+  set($("#subcategories"));
+  void loadSubcategories();
+  void loadMarkets(true);
+}
 async function categories() {
   try {
-    const values = await api("/api/categories");
+    const data = await api("/api/categories");
     set(
       $("#categories"),
-      [{ id: "", label: "全部" }, ...values].map((v) =>
+      data.items.map((v) =>
         el("button", {
-          "data-category": v.id,
-          class: state.category === String(v.id) ? "selected" : "",
+          "data-category": v.slug,
+          class: state.category === v.slug ? "selected" : "",
+          text: v.label,
+        }),
+      ),
+    );
+    $("#category-source").href = data.sourceUrl;
+    $("#category-source").textContent =
+      "官网分组 · " +
+      new Date(data.updatedAt).toLocaleTimeString("zh-CN", {
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+    void loadSubcategories();
+  } catch (error) {
+    toast("官网分组加载失败：" + error.message);
+  }
+}
+async function loadSubcategories() {
+  const category = state.category;
+  try {
+    const tags = await api(
+      "/api/category-tags?category=" + encodeURIComponent(category),
+    );
+    if (state.category !== category) return;
+    set(
+      $("#subcategories"),
+      [
+        { slug: "", label: marketLocale === "zh" ? "全部" : "All" },
+        ...tags,
+      ].map((v) =>
+        el("button", {
+          "data-tag": v.slug,
+          class: state.subtag === v.slug ? "selected" : "",
           text: v.label,
           onclick: () => {
-            state.category = String(v.id);
-            state.query = "";
-            $("#search").value = "";
-            setSearchContext();
-            for (const b of all("#categories button"))
-              b.classList.toggle(
-                "selected",
-                b.dataset.category === state.category,
-              );
+            state.subtag = v.slug;
+            for (const b of all("#subcategories button"))
+              b.classList.toggle("selected", b.dataset.tag === state.subtag);
             void loadMarkets(true);
           },
         }),
       ),
     );
   } catch {
-    toast("分类暂时无法加载，仍可搜索或浏览全部市场");
+    if (state.category === category) set($("#subcategories"));
   }
 }
 function setSearchContext() {
-  const searching = Boolean(state.query);
-  $("#sort").disabled = searching;
-  $("#search-context").hidden = !searching;
-  $("#search-context").textContent =
-    "搜索“" +
-    state.query +
-    "”：全部分类，按搜索相关性排列。清空搜索可恢复分类浏览。";
+  const searching = Boolean(state.query),
+    isNew = state.category === "new";
+  $("#sort").disabled = searching || isNew;
+  $("#recurrence-field").hidden = !isNew || searching;
+  $("#subcategories").hidden = searching || state.view === "favorites";
+  $("#search-context").hidden = !searching && !isNew;
+  $("#search-context").textContent = searching
+    ? "搜索“" + state.query + "”：全部分类，按搜索相关性排列。"
+    : isNew
+      ? "最新：按官网上线时间倒序排列。"
+      : " ";
+  $("#sort").value = isNew ? "startDate" : state.sort;
 }
 async function route() {
   const previousView = state.view;
@@ -486,7 +570,9 @@ async function route() {
       state.view === "favorites" ? "持续关注" : "发现机会";
     $(".market-toolbar").hidden = state.view === "favorites";
     $("#categories").hidden = state.view === "favorites";
-    $("#search-context").hidden = state.view === "favorites" || !state.query;
+    $(".market-context").hidden = state.view === "favorites";
+    setSearchContext();
+    if (state.view === "favorites") $("#search-context").hidden = true;
     await loadMarkets(true);
   } else if (state.view === "detail") {
     let slug;
@@ -550,7 +636,8 @@ async function openEvent(slug, marketId, tokenId) {
             }),
             el("a", {
               href:
-                "https://polymarket.com/event/" +
+                "https://polymarket.com" +
+                (marketLocale === "zh" ? "/zh/event/" : "/event/") +
                 encodeURIComponent(event.slug),
               target: "_blank",
               rel: "noopener noreferrer",
@@ -589,7 +676,7 @@ async function openEvent(slug, marketId, tokenId) {
 function renderOutcomes() {
   const query = $("#outcome-filter").value.trim().toLowerCase();
   const markets = (state.event?.markets ?? []).filter((m) =>
-    (m.groupItemTitle || m.question).toLowerCase().includes(query),
+    marketLabel(m).toLowerCase().includes(query),
   );
   $("#outcomes-count").textContent = String(state.event?.markets?.length ?? 0);
   set(
@@ -603,8 +690,7 @@ function renderOutcomes() {
           onclick: () => (location.hash = eventHref(state.event, m)),
         },
         el("span", {
-          text:
-            (m.groupItemTitle || m.question) + (m.closed ? " · 已结束" : ""),
+          text: marketLabel(m) + (m.closed ? " · 已结束" : ""),
         }),
         el("span", { class: "num", text: pct(arr(m.outcomePrices)[0]) }),
       ),
@@ -618,16 +704,16 @@ function selectMarket(market, token) {
   const tokens = arr(market.clobTokenIds),
     outcomes = arr(market.outcomes),
     index = tokens.indexOf(token);
-  state.outcome = outcomes[index] ?? "结果";
-  $("#selected-title").textContent = market.groupItemTitle || market.question;
+  state.outcome = outcomeLabel(outcomes[index] ?? "结果");
+  $("#selected-title").textContent = marketLabel(market);
   $("#selected-price").textContent = pct(arr(market.outcomePrices)[index]);
   $("#ticket-outcome").textContent =
-    (market.groupItemTitle || market.question) + " · " + state.outcome;
+    marketLabel(market) + " · " + state.outcome;
   set(
     $("#outcome-tabs"),
     outcomes.map((outcome, i) =>
       el("button", {
-        text: outcome,
+        text: outcomeLabel(outcome),
         class: tokens[i] === token ? "selected" : "",
         onclick: () =>
           (location.hash = eventHref(state.event, market, tokens[i])),
@@ -933,8 +1019,7 @@ function updateTicket(resetPrice = true) {
       ? "订单待核对"
       : "未连接";
   $("#connect-trading").hidden = Boolean(state.trading?.connected);
-  $("#connect-trading").disabled =
-    !state.trading?.configured || !state.trading?.enabled;
+  $("#connect-trading").disabled = false;
   const inactive =
     !market ||
     market.closed ||
@@ -944,6 +1029,7 @@ function updateTicket(resetPrice = true) {
     !ready ||
     inactive ||
     !book ||
+    state.trading?.readiness?.regionBlocked ||
     (state.trading?.closedOnly && state.side === "BUY");
   $("#preview-order").textContent =
     "预览" + (state.side === "BUY" ? "买入" : "卖出") + "订单";
@@ -957,9 +1043,11 @@ function updateTicket(resetPrice = true) {
           ? "实盘交易开关未开启。"
           : !state.trading?.connected
             ? "连接账户后可以预览和提交订单。"
-            : state.trading.closedOnly
-              ? "账户当前仅允许卖出平仓。"
-              : "订单将提交到真实账户。";
+            : state.trading?.readiness?.regionBlocked
+              ? "当前地区不允许交易。"
+              : state.trading.closedOnly
+                ? "账户当前仅允许卖出平仓。"
+                : "订单将提交到真实账户。";
   if (book) {
     $("#order-price").step = String(book.tickSize * 100 || 0.1);
     $("#order-price").min = String(book.tickSize * 100 || 0.001);
@@ -1079,7 +1167,9 @@ async function previewOrder(event) {
         el("dt", { text: "交易钱包" }),
         el("dd", { class: "mono wallet-address", text: preview.wallet }),
         el("dt", { text: "方向 / 结果" }),
-        el("dd", { text: (buy ? "买入 " : "卖出 ") + preview.outcome }),
+        el("dd", {
+          text: (buy ? "买入 " : "卖出 ") + outcomeLabel(preview.outcome),
+        }),
         el("dt", { text: "订单类型" }),
         el("dd", {
           text:
@@ -1186,12 +1276,13 @@ async function connectTrading() {
   buttons.forEach((b) => (b.disabled = true));
   try {
     state.trading = await post("connect");
-    toast("交易账户已连接");
-    $("#settings-dialog").close();
+    toast("账户检查完成");
+    showSettings();
     void loadOrders();
     void loadAccount();
   } catch (error) {
-    toast(error.message);
+    await refreshTrading();
+    state.trading.error = error.message;
     showSettings();
   } finally {
     buttons.forEach((b) => (b.disabled = false));
@@ -1199,20 +1290,48 @@ async function connectTrading() {
   }
 }
 function showSettings() {
-  const s = state.trading;
+  const s = state.trading,
+    r = s?.readiness;
+  const checks = [
+    ["Session Key", s?.configured ? "本机已配置" : "等待填写"],
+    ["交易开关", s?.enabled ? "已开启" : "未开启"],
+    ["API 认证", s?.connected ? "已连接" : "未连接"],
+  ];
+  if (r)
+    checks.push(
+      ["账户余额", money(r.balance) + " pUSD"],
+      ["可用余额", money(r.availableBalance) + " pUSD（已扣除本签名账户挂单）"],
+      ["买入授权", r.collateralApproved ? "已授权" : "需在官网完成"],
+      ["当前挂单", r.openOrders + " 笔"],
+      ["地区检查", r.regionBlocked ? "当前地区不可交易" : "通过"],
+      ["账户模式", r.closedOnly ? "仅允许平仓" : "正常"],
+    );
   set(
     $("#settings-content"),
     el("p", {
       class: "inline-note",
       text: "看盘钱包：" + (state.config.walletAddress ?? "尚未设置"),
     }),
-    el("p", {
-      class: "inline-note",
-      text: s?.account
-        ? "交易签名地址：" + s.account.signer
-        : "交易账户尚未连接",
-    }),
+    s?.account
+      ? el("p", { class: "inline-note", text: "签名地址：" + s.account.signer })
+      : null,
+    table(
+      ["检查项目", "状态"],
+      checks.map(([label, value]) => el("tr", {}, cell(label), cell(value))),
+    ),
     s?.error ? el("p", { class: "error", text: s.error }) : null,
+    r
+      ? el("p", {
+          class: "inline-note",
+          text: r.regionBlocked
+            ? "当前地区不允许交易。"
+            : r.closedOnly
+              ? "该账户目前只能卖出平仓。"
+              : r.canBuy
+                ? "买入条件已通过。下单时会再次核对盘口、余额和授权。"
+                : "连接成功；买入仍需足够的可用余额和交易授权。",
+        })
+      : null,
     el(
       "ol",
       { class: "setup-list" },
@@ -1221,39 +1340,38 @@ function showSettings() {
         {},
         "在本机 ",
         el("code", { text: ".env.trading" }),
-        " 配置已经获授权的签单密钥，钱包地址须与 .env 一致。",
-      ),
-      el(
-        "li",
-        {},
+        " 填写已获授权的 Session Key：",
         el("code", { text: "POLYMARKET_SIGNER_PRIVATE_KEY" }),
-        " 与 ",
-        el("code", { text: "POLYMARKET_WALLET_ADDRESS" }),
-        "。密钥只填写在本地文件中。",
+        "。",
       ),
       el(
         "li",
         {},
-        "设置 ",
+        "钱包沿用 .env 的地址；设置 ",
         el("code", { text: "POLYMARKET_ENABLE_TRADING=1" }),
-        "，重启服务后连接。",
+        "。",
+      ),
+      el(
+        "li",
+        {},
+        "保存文件后点击“检查并连接”，无需重启。已连接后更换密钥或账户需重启服务。",
       ),
     ),
     el("p", {
       class: "inline-note",
-      text: "邮箱登录账户需要可用的签名授权。Session Key 需要 Deposit Wallet owner 签名和已获准的 Builder 权限，不能只用邮箱或钱包地址下单。",
+      text: "已有授权的 Session Key 可直接连接，无需再次申请 Builder 管理权限。密钥只填写在本机文件中。",
     }),
     el("a", {
       href: "https://docs.polymarket.com/trading/session-keys",
       target: "_blank",
       rel: "noopener noreferrer",
-      text: "查看官方授权说明 ↗",
+      text: "官方 Session Key 说明 ↗",
     }),
   );
-  $("#settings-connect").disabled = !s?.configured || !s?.enabled;
+  $("#settings-connect").disabled = false;
   $("#settings-connect").textContent = s?.connected
-    ? "重新检查交易账户"
-    : "连接交易账户";
+    ? "重新检查账户"
+    : "检查并连接";
   if (!$("#settings-dialog").open) $("#settings-dialog").showModal();
 }
 let accountRefreshing = false,
@@ -1363,7 +1481,7 @@ function renderPositions(node, positions) {
               "div",
               {},
               positionLink(p),
-              el("div", { class: "muted", text: p.outcome }),
+              el("div", { class: "muted", text: outcomeLabel(p.outcome) }),
             ),
           ),
           cell(number(p.size), "num"),
@@ -1419,7 +1537,7 @@ function renderOrders(node, orders) {
             el(
               "div",
               {},
-              el("span", { text: o.outcome }),
+              el("span", { text: outcomeLabel(o.outcome) }),
               el("div", { class: "muted mono", text: o.id.slice(0, 14) + "…" }),
             ),
           ),
@@ -1548,7 +1666,7 @@ async function loadActivity(reset) {
             cell(date(a.timestamp)),
             cell(a.type),
             cell(a.title),
-            cell(a.outcome),
+            cell(outcomeLabel(a.outcome)),
             cell(number(a.size), "num"),
             cell(money(a.usdcSize), "num"),
           ),
@@ -1587,7 +1705,7 @@ async function loadTrades(reset) {
             {},
             cell(date(t.timestamp)),
             cell(t.title),
-            cell(t.outcome),
+            cell(outcomeLabel(t.outcome)),
             cell(
               t.side === "BUY" ? "买入" : "卖出",
               t.side === "BUY" ? "up" : "down",
@@ -1605,6 +1723,10 @@ async function loadTrades(reset) {
   }
 }
 
+$("#categories").addEventListener("click", (e) => {
+  const button = e.target.closest("[data-category]");
+  if (button) selectCategory(button.dataset.category);
+});
 $("#search-form").addEventListener("submit", (e) => {
   e.preventDefault();
   state.query = $("#search").value.trim();
@@ -1710,11 +1832,11 @@ function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
   $("#theme").textContent = theme === "dark" ? "浅色" : "深色";
 }
-applyTheme(readSaved("poly:theme", "dark"));
+applyTheme(readSaved("poly:theme:v2", "light"));
 $("#theme").addEventListener("click", () => {
   const theme =
     document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-  save("poly:theme", theme);
+  save("poly:theme:v2", theme);
   applyTheme(theme);
 });
 window.addEventListener("hashchange", route);
@@ -1734,6 +1856,19 @@ setInterval(() => {
   }
   if (state.view === "detail" || state.view === "account") void loadAccount();
 }, 30000);
+$("#language").value = marketLocale;
+$("#language").addEventListener("change", () => {
+  save("poly:locale", $("#language").value);
+  location.reload();
+});
+$("#recurrence").value = state.recurrence;
+$("#recurrence").addEventListener("change", () => {
+  state.recurrence = $("#recurrence").value;
+  void loadMarkets(true);
+});
+setInterval(() => {
+  if (!document.hidden && state.view === "markets") void categories();
+}, 300000);
 async function init() {
   $("#search").value = state.query;
   $("#sort").value = state.sort;

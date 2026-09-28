@@ -300,14 +300,14 @@ export async function listMarkets(options: ListEventsOptions = {}): Promise<Gamm
 }
 
 /** 按 id 取单个事件。 */
-export async function getEventById(id: string): Promise<GammaEvent> {
-  return requestJson<GammaEvent>(`${ENDPOINTS.gamma}/events/${encodeURIComponent(id)}`);
+export async function getEventById(id: string, locale = 'en'): Promise<GammaEvent> {
+  return requestJson<GammaEvent>(`${ENDPOINTS.gamma}/events/${encodeURIComponent(id)}`, { query: { locale } });
 }
 
 /** 按 slug 取单个事件。 */
-export async function getEventBySlug(slug: string): Promise<GammaEvent> {
+export async function getEventBySlug(slug: string, locale = 'en'): Promise<GammaEvent> {
   const events = await requestJson<GammaEvent[]>(`${ENDPOINTS.gamma}/events`, {
-    query: { slug },
+    query: { slug, locale },
   });
   const first = events[0];
   if (first === undefined) throw new Error(`找不到 slug 为 ${slug} 的事件`);
@@ -315,9 +315,9 @@ export async function getEventBySlug(slug: string): Promise<GammaEvent> {
 }
 
 /** 按 slug 取单个市场。 */
-export async function getMarketBySlug(slug: string): Promise<GammaMarket> {
+export async function getMarketBySlug(slug: string, locale = 'en'): Promise<GammaMarket> {
   const markets = await requestJson<GammaMarket[]>(`${ENDPOINTS.gamma}/markets`, {
-    query: { slug },
+    query: { slug, locale },
   });
   const first = markets[0];
   if (first === undefined) throw new Error(`找不到 slug 为 ${slug} 的市场`);
@@ -329,9 +329,9 @@ export async function getMarketBySlug(slug: string): Promise<GammaMarket> {
  *
  * conditionId 是链上标识，来自持仓数据，是做「按持仓反查市场」的关键。
  */
-export async function getMarketByConditionId(conditionId: string): Promise<GammaMarket> {
+export async function getMarketByConditionId(conditionId: string, locale = 'en'): Promise<GammaMarket> {
   const markets = await requestJson<GammaMarket[]>(`${ENDPOINTS.gamma}/markets`, {
-    query: { condition_ids: conditionId },
+    query: { condition_ids: conditionId, locale },
   });
   const first = markets[0];
   if (first === undefined) throw new Error(`找不到 conditionId 为 ${conditionId} 的市场`);
@@ -356,14 +356,17 @@ export async function findMarketByTokenId(
 /** 搜索市场与事件。 */
 export async function search(
   query: string,
-  options: { limitPerType?: number; page?: number; eventsStatus?: 'active' | 'closed' | 'all' } = {},
+  options: { limitPerType?: number; page?: number; eventsStatus?: 'active' | 'closed' | 'all'; locale?: 'zh' | 'en' } = {},
 ): Promise<SearchResult> {
-  const { limitPerType = 10, page = 1, eventsStatus } = options;
+  const { limitPerType = 10, page = 1, eventsStatus, locale = 'en' } = options;
   const result = await requestJson<Partial<SearchResult>>(
-    `${ENDPOINTS.gamma}/public-search`,
+    `${ENDPOINTS.gamma}/search-v2`,
     {
       query: {
         q: query,
+        locale,
+        type: 'events',
+        optimized: false,
         limit_per_type: limitPerType,
         page,
         ...(eventsStatus === undefined ? {} : { events_status: eventsStatus }),
@@ -381,7 +384,7 @@ export async function search(
 /**
  * 列出所有标签（分类）。
  *
- * 官网的左侧分类导航就是这个。注意标签数量很大且质量参差
+ * 这是全量标签库，并非官网导航。注意标签数量很大且质量参差
  * （有 'product marekt fit' 这种拼写错误的），展示时需要过滤。
  */
 export async function listTags(options: { limit?: number; offset?: number } = {}): Promise<GammaTag[]> {

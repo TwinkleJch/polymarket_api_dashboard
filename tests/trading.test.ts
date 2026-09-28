@@ -339,3 +339,41 @@ test("市价买入传递含费预算上限，卖出传递股数和最低价", as
     orderType: "FOK",
   });
 });
+
+test("连接检查只认证和读取账户，不构单或提交，连接后固定配置", async () => {
+  let locked = false;
+  const h = await harness({
+    reloadConfig: () => {
+      if (locked) throw new Error("不能重载已连接账户");
+    },
+  });
+  const status = await h.engine.checkAccount();
+  assert.equal(status.connected, true);
+  assert.equal(status.readiness?.balance, 1000);
+  assert.equal(status.readiness?.collateralApproved, true);
+  assert.equal(status.readiness?.canBuy, true);
+  assert.equal(h.sent(), 0);
+  assert.equal(h.signedRequests.length, 0);
+  locked = true;
+  assert.equal(h.engine.status().connected, true);
+  await h.engine.checkAccount();
+  assert.equal(h.sent(), 0);
+});
+test("地区受限或缺少余额时，连接检查明确返回不可买入", async () => {
+  const blocked = await harness({
+    geo: async () =>
+      ({ blocked: true }) as Awaited<ReturnType<TradingDependencies["geo"]>>,
+  });
+  assert.equal((await blocked.engine.checkAccount()).readiness?.canBuy, false);
+  assert.equal(blocked.sent(), 0);
+  const poor = await harness({
+    allowance: async () =>
+      ({ balance: "0", allowances: {} }) as Awaited<
+        ReturnType<TradingDependencies["allowance"]>
+      >,
+  });
+  const r = (await poor.engine.checkAccount()).readiness;
+  assert.equal(r?.collateralApproved, false);
+  assert.equal(r?.canBuy, false);
+  assert.equal(poor.sent(), 0);
+});

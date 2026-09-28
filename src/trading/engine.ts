@@ -43,6 +43,7 @@ const defaults = {
   allowance: updateBalanceAllowance,
   now: Date.now,
   watch: true,
+  reloadConfig: () => {},
 };
 export type TradingDependencies = typeof defaults;
 
@@ -51,6 +52,16 @@ export class TradingEngine {
   private connecting?: Promise<SecureClient>;
   private previews = new Map<string, Preview>();
   private closedOnly = false;
+  private readiness?: {
+    checkedAt: number;
+    regionBlocked: boolean;
+    closedOnly: boolean;
+    balance: number;
+    availableBalance: number;
+    openOrders: number;
+    collateralApproved: boolean;
+    canBuy: boolean;
+  };
   private streamConnected = false;
   private stopped = false;
   private reconnect?: NodeJS.Timeout;
@@ -65,6 +76,7 @@ export class TradingEngine {
   }
 
   status() {
+    if (!this.client && !this.connecting) this.deps.reloadConfig();
     const missing = [
       "POLYMARKET_WALLET_ADDRESS",
       "POLYMARKET_SIGNER_PRIVATE_KEY",
@@ -74,6 +86,7 @@ export class TradingEngine {
     );
     return {
       enabled,
+      readiness: this.readiness,
       configured: missing.length === 0,
       connected: Boolean(this.client),
       missing,
@@ -88,6 +101,7 @@ export class TradingEngine {
     if (this.client) return this.client;
     if (this.connecting) return this.connecting;
     this.connecting = (async () => {
+      this.deps.reloadConfig();
       const config = loadTradingConfig();
       if (!config.tradingEnabled)
         throw new TradingError(
@@ -131,6 +145,51 @@ export class TradingEngine {
       this.reconnect = setTimeout(() => {
         void this.watchUser(client);
       }, 5000);
+  }
+
+  async checkAccount() {
+    this.readiness = undefined;
+    const client = await this.connect();
+    const [geo, closedOnly, cash, orders] = await Promise.all([
+      this.deps.geo(),
+      client.fetchClosedOnlyMode(),
+      this.deps.allowance(client, { assetType: AssetType.COLLATERAL }),
+      this.orders(),
+    ]);
+    const balance = Number(cash.balance) / 1e6;
+    if (!Number.isFinite(balance) || balance < 0)
+      throw new TradingError("账户余额返回异常，请稍后重新检查");
+    const reserved = orders
+      .filter((o) => o.side === "BUY")
+      .reduce(
+        (total, o) =>
+          total +
+          Math.max(0, Number(o.originalSize) - Number(o.sizeMatched)) *
+            Number(o.price),
+        0,
+      );
+    const availableBalance = Math.max(0, balance - reserved);
+    if (!Number.isFinite(availableBalance))
+      throw new TradingError("挂单金额返回异常，请在官网核对");
+    const collateralApproved = Object.values(cash.allowances).some(
+      (v) => v > 0n,
+    );
+    this.closedOnly = closedOnly;
+    this.readiness = {
+      checkedAt: this.deps.now(),
+      regionBlocked: geo.blocked,
+      closedOnly,
+      balance,
+      availableBalance,
+      openOrders: orders.length,
+      collateralApproved,
+      canBuy:
+        !geo.blocked &&
+        !closedOnly &&
+        collateralApproved &&
+        availableBalance > 0,
+    };
+    return this.status();
   }
 
   async orders() {
@@ -341,8 +400,7 @@ export class TradingEngine {
   async dispatch(method: string, payload: unknown): Promise<unknown> {
     if (method === "status") return this.status();
     if (method === "connect") {
-      await this.connect();
-      return this.status();
+      return this.checkAccount();
     }
     if (method === "orders") return this.orders();
     if (method === "preview") return this.preview(payload);

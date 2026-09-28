@@ -140,10 +140,9 @@ export function loadTradingConfig(): TradingConfig {
   const signerPrivateKey = optional('POLYMARKET_SIGNER_PRIVATE_KEY');
   if (signerPrivateKey === undefined) {
     throw new ConfigError(
-      '缺少环境变量 POLYMARKET_SIGNER_PRIVATE_KEY',
-      '这是专用于签单的 session signer 私钥，不是你的 owner 私钥。\n' +
-        '需要先向 builder@polymarket.com 申请开通 session-key 管理权限，\n' +
-        '再用授权流程生成并注册这把 signer。详见 README。',
+      '尚未填写 Session Key，请在本机 .env.trading 中配置后重试',
+      '请在本机 .env.trading 中填写已获授权的 Session Key，再点击检查并连接。\n' +
+        '使用已授权的 Session Key 无需再次申请 Builder 管理权限。',
     );
   }
   if (!/^0x[0-9a-fA-F]{64}$/.test(signerPrivateKey)) {
