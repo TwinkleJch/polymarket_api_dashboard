@@ -1,0 +1,387 @@
+/* ─────────────────────────────────────────────────────────────────────
+   设计基调：工具型界面，信息密度优先。
+
+   颜色定义成语义 token（不是「蓝色」「灰色」这种描述性名字），
+   这样主题切换和调色只需要改一处。深色模式用 prefers-color-scheme 自动跟随。
+   ───────────────────────────────────────────────────────────────────── */
+
+:root {
+  --bg:            #ffffff;
+  --bg-subtle:     #f6f7f9;
+  --bg-panel:      #ffffff;
+  --bg-hover:      #f0f2f5;
+  --border:        #e3e6ea;
+  --border-strong: #cfd4da;
+
+  --text:          #14181f;
+  --text-dim:      #6b7280;
+  --text-faint:    #9ca3af;
+
+  --accent:        #2563eb;
+
+  /* 涨跌色。金融界面用红涨绿跌还是绿涨红跌是地区惯例问题，
+     这里按国际惯例（绿=涨/买），因为盘口数据是英文来源。 */
+  --up:            #16a34a;
+  --down:          #dc2626;
+
+  --warn:          #d97706;
+
+  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC",
+          "PingFang SC", "Microsoft YaHei", sans-serif;
+
+  --radius: 6px;
+  --gap: 12px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg:            #0f1115;
+    --bg-subtle:     #161920;
+    --bg-panel:      #161920;
+    --bg-hover:      #1e222b;
+    --border:        #262b34;
+    --border-strong: #363d49;
+
+    --text:          #e6e8ec;
+    --text-dim:      #9aa1ad;
+    --text-faint:    #6b7280;
+
+    --accent:        #60a5fa;
+    --up:            #4ade80;
+    --down:          #f87171;
+    --warn:          #fbbf24;
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 13px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+.mono { font-family: var(--mono); }
+.dim  { color: var(--text-dim); }
+.num  { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+/* ───────────────────────────── 顶栏 ───────────────────────────── */
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 0 16px;
+  height: 48px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-subtle);
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+
+.brand { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+
+/* 连接状态指示灯：绿色=WS 已连，黄色=重连中，红色=断开 */
+.dot {
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  background: var(--text-faint);
+  transition: background .2s;
+}
+.dot.live    { background: var(--up); }
+.dot.pending { background: var(--warn); }
+.dot.dead    { background: var(--down); }
+
+.tabs { display: flex; gap: 2px; }
+
+.tab {
+  background: none;
+  border: none;
+  color: var(--text-dim);
+  font: inherit;
+  padding: 6px 12px;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.tab:hover { background: var(--bg-hover); color: var(--text); }
+.tab.active { background: var(--accent); color: #fff; }
+
+.status { margin-left: auto; font-size: 12px; }
+
+/* ───────────────────────────── 布局 ───────────────────────────── */
+
+main { padding: 16px; max-width: 1400px; margin: 0 auto; }
+
+.view { display: none; }
+.view.active { display: block; }
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: var(--gap);
+}
+
+input, select, button {
+  font: inherit;
+  color: var(--text);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  padding: 6px 10px;
+}
+
+input:focus, select:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+  border-color: var(--accent);
+}
+
+input[type="search"] { flex: 1; min-width: 200px; }
+
+.btn { cursor: pointer; }
+.btn:hover { background: var(--bg-hover); }
+.btn:active { transform: translateY(1px); }
+
+.check { display: flex; align-items: center; gap: 6px; color: var(--text-dim); cursor: pointer; }
+.check input { padding: 0; }
+
+.panel {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+  margin-bottom: var(--gap);
+}
+
+.panel h3 {
+  margin: 0 0 10px;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: .05em;
+  color: var(--text-dim);
+}
+
+.empty {
+  padding: 48px 16px;
+  text-align: center;
+  color: var(--text-faint);
+}
+
+.panel h3 .dim {
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+  margin-left: 6px;
+}
+
+/* 说明性文字 —— 比正文小、比 faint 亮，用于解释一段数据的含义 */
+.hint {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-dim);
+  background: var(--bg-subtle);
+  border-left: 2px solid var(--border-strong);
+  border-radius: 0 var(--radius) var(--radius) 0;
+}
+
+.hint strong { color: var(--text); font-weight: 600; }
+
+/* 次要表格（已结算的持仓）整体降低对比度，避免跟真持仓抢注意力 */
+.table-muted tbody tr:hover { background: var(--bg-subtle); }
+.table-muted td { color: var(--text-dim); }
+
+/* ───────────────────────────── 表格 ───────────────────────────── */
+
+table { width: 100%; border-collapse: collapse; }
+
+th, td {
+  padding: 6px 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+}
+
+th {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: var(--text-faint);
+  border-bottom-color: var(--border-strong);
+  position: sticky;
+  top: 0;
+  background: var(--bg-panel);
+}
+
+tbody tr:hover { background: var(--bg-hover); cursor: pointer; }
+tbody tr.selected { background: var(--bg-hover); box-shadow: inset 2px 0 0 var(--accent); }
+
+.up   { color: var(--up); }
+.down { color: var(--down); }
+.warn { color: var(--warn); }
+
+/* ───────────────────────────── 市场列表 ───────────────────────────── */
+
+.list { border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+
+.event-row {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+}
+.event-row:last-child { border-bottom: none; }
+.event-row:hover { background: var(--bg-hover); }
+
+.event-title { font-weight: 500; margin-bottom: 4px; }
+
+.event-markets { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; }
+
+.market-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 3px 0;
+  font-size: 12px;
+}
+.market-line:hover { color: var(--accent); }
+
+.market-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.outcome-pill {
+  font-family: var(--mono);
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+}
+.outcome-pill.yes { color: var(--up); border-color: color-mix(in srgb, var(--up) 30%, transparent); }
+.outcome-pill.no  { color: var(--down); border-color: color-mix(in srgb, var(--down) 30%, transparent); }
+
+/* 成交量条 —— 视觉上快速看出相对规模 */
+.volume-bar {
+  display: inline-block;
+  height: 3px;
+  background: var(--accent);
+  opacity: .4;
+  border-radius: 2px;
+  vertical-align: middle;
+  margin-right: 6px;
+  min-width: 2px;
+}
+
+/* ───────────────────────────── 盘口 ───────────────────────────── */
+
+.detail-head { margin-bottom: var(--gap); }
+.detail-head h2 { margin: 0 0 6px; font-size: 18px; }
+.meta { color: var(--text-dim); display: flex; gap: 16px; flex-wrap: wrap; font-size: 12px; }
+
+.detail-grid {
+  display: grid;
+  grid-template-columns: minmax(280px, 400px) 1fr;
+  gap: var(--gap);
+}
+
+@media (max-width: 860px) {
+  .detail-grid { grid-template-columns: 1fr; }
+}
+
+.book-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-faint);
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  margin-bottom: 6px;
+}
+
+.book-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  padding: 1px 0;
+}
+
+.book-row .px { text-align: right; }
+.book-row .sz { text-align: left; padding-left: 12px; color: var(--text-dim); }
+
+.book-mid {
+  text-align: center;
+  padding: 6px 0;
+  margin: 4px 0;
+  border-top: 1px solid var(--border-strong);
+  border-bottom: 1px solid var(--border-strong);
+  font-family: var(--mono);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.book-stats {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 12px;
+  font-size: 12px;
+}
+.book-stats dt { color: var(--text-dim); }
+.book-stats dd { margin: 0; font-family: var(--mono); text-align: right; }
+
+/* 深度背景条 —— 用背景色的宽度表达该档的相对量 */
+.depth-bg { position: relative; }
+.depth-bg::before {
+  content: "";
+  position: absolute;
+  top: 0; bottom: 0;
+  right: 0;
+  width: var(--depth, 0%);
+  opacity: .12;
+  pointer-events: none;
+}
+.depth-bg.bid::before { background: var(--up); }
+.depth-bg.ask::before { background: var(--down); }
+
+/* ───────────────────────────── 图表 ───────────────────────────── */
+
+#chart { margin-top: 8px; }
+.chart-controls { margin-bottom: 8px; }
+
+.chart-wrap { position: relative; }
+
+/* ───────────────────────────── 闪动提示 ───────────────────────────── */
+
+@keyframes flash-up   { from { background: color-mix(in srgb, var(--up) 25%, transparent); }   to { background: transparent; } }
+@keyframes flash-down { from { background: color-mix(in srgb, var(--down) 25%, transparent); } to { background: transparent; } }
+
+.flash-up   { animation: flash-up .6s ease-out; }
+.flash-down { animation: flash-down .6s ease-out; }
+
+/* ───────────────────────────── 加载态 ───────────────────────────── */
+
+.loading { color: var(--text-faint); padding: 16px; text-align: center; }
+
+.spinner {
+  display: inline-block;
+  width: 12px; height: 12px;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin .7s linear infinite;
+  vertical-align: -2px;
+  margin-right: 6px;
+}
+
+@keyframes spin { to { transform: rotate(360deg); } }

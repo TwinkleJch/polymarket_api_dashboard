@@ -1,0 +1,38 @@
+{
+  "name": "polymarket-tool",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Personal Polymarket market-watching and order-placing tool",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "web": "tsx src/server/main.ts",
+    "check-env": "tsx src/cli/index.ts check-env",
+    "selftest": "tsx src/cli/index.ts selftest",
+    "geo": "tsx src/cli/index.ts geo",
+    "markets": "tsx src/cli/index.ts markets",
+    "search": "tsx src/cli/index.ts search",
+    "market": "tsx src/cli/index.ts event",
+    "event": "tsx src/cli/index.ts event",
+    "book": "tsx src/cli/index.ts book",
+    "price": "tsx src/cli/index.ts price",
+    "history": "tsx src/cli/index.ts history",
+    "trades": "tsx src/cli/index.ts trades",
+    "positions": "tsx src/cli/index.ts positions",
+    "activity": "tsx src/cli/index.ts activity",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@polymarket/client": "^0.11.0",
+    "dotenv": "^16.4.7",
+    "undici": "^7.2.0",
+    "viem": "^2.46.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}

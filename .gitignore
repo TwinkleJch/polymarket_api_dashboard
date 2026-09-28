@@ -1,0 +1,22 @@
+# 密钥 —— 永远不要提交
+.env
+.env.*
+!.env.example
+
+# 依赖
+node_modules/
+
+# 构建产物
+dist/
+build/
+*.tsbuildinfo
+
+# 日志（可能含有调试输出）
+*.log
+logs/
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
