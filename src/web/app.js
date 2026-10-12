@@ -2567,6 +2567,14 @@ $("#history-tabs").addEventListener("click", (e) => {
   $("#history-redeemable").hidden = activity;
   $("#history-activity").hidden = !activity;
 });
+$("#doc-tabs").addEventListener("click", (e) => {
+  const button = e.target.closest("button");
+  if (!button) return;
+  for (const tab of all("#doc-tabs button"))
+    tab.classList.toggle("selected", tab === button);
+  for (const panel of all(".doc-panel"))
+    panel.hidden = panel.dataset.docPanel !== button.dataset.doc;
+});
 $("#activity-prev").addEventListener("click", () => {
   state.activityPage = Math.max(0, state.activityPage - 1);
   renderActivity();
