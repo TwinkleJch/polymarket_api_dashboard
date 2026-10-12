@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
     <title>Polymarket · 交易终端</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/style.css" />
   </head>
   <body>
@@ -16,10 +17,16 @@
       <nav aria-label="主导航">
         <a href="#markets" data-nav="markets">市场</a
         ><a href="#favorites" data-nav="favorites">自选</a
+        ><a href="#trades" data-nav="trades">成交流水</a
         ><a href="#account" data-nav="account">持仓与挂单</a
-        ><a href="#trades" data-nav="trades">成交流水</a>
+        ><a href="#wallet" data-nav="wallet">钱包</a
+        ><a href="#fees" data-nav="fees">手续费</a>
       </nav>
       <div class="header-status">
+        <a class="header-funds" href="#wallet" aria-label="资产组合和现金">
+          <span><small>资产组合</small><b id="header-portfolio">—</b></span>
+          <span><small>现金</small><b id="header-cash">—</b></span>
+        </a>
         <label class="language-picker"
           ><span class="sr-only">市场语言</span
           ><select id="language" aria-label="市场语言">
@@ -41,6 +48,25 @@
           </div>
           <span id="market-count" class="muted"></span>
         </div>
+        <section class="market-entry" aria-labelledby="market-entry-title">
+          <div class="market-entry-copy">
+            <span class="eyebrow">快速交易</span>
+            <h2 id="market-entry-title">粘贴 Polymarket 市场链接</h2>
+            <p>打开后选择 Yes 或 No，系统会先校验盘口、账户、余额和市场状态。</p>
+          </div>
+          <form id="market-url-form" class="market-entry-form">
+            <label class="sr-only" for="market-url">Polymarket 市场链接</label>
+            <input
+              id="market-url"
+              type="url"
+              placeholder="https://polymarket.com/zh/event/.../..."
+              autocomplete="url"
+              required
+            />
+            <button type="submit" class="primary">打开市场</button>
+          </form>
+          <p id="market-url-error" class="error" role="alert" hidden></p>
+        </section>
         <form id="search-form" class="market-toolbar">
           <label class="search"
             ><span>搜索</span
@@ -61,7 +87,7 @@
               <option value="startDate">上线时间 · 最新</option>
             </select></label
           ><button type="button" id="refresh-markets" class="quiet">
-            刷新
+            刷新<span class="refresh-time"></span>
           </button>
         </form>
         <nav id="categories" class="categories" aria-label="市场分类">
@@ -82,6 +108,13 @@
               <option value="weekly">每周</option>
               <option value="monthly">每月</option>
               <option value="annual">每年</option>
+            </select></label
+          ><label
+            >到期日<select id="deadline">
+              <option value="">不限</option>
+              <option value="2026-11-01">2026-11-01 之前</option>
+              <option value="2026-12-01">2026-12-01 之前</option>
+              <option value="2027-01-01">2027-01-01 之前</option>
             </select></label
           ><a id="category-source" target="_blank" rel="noopener noreferrer"
             >官网分组</a
@@ -163,17 +196,19 @@
               <span id="ticket-state" class="muted">未连接</span>
             </div>
             <div id="ticket-outcome" class="ticket-outcome"></div>
+            <div id="trade-checks" class="trade-checks" aria-live="polite"></div>
             <div id="side-tabs" class="side-tabs">
               <button data-side="BUY" class="selected buy">买入</button
               ><button data-side="SELL" class="sell">卖出</button>
             </div>
             <form id="order-form">
+              <div id="order-kind" class="kind-tabs" role="group" aria-label="订单类型">
+                <button type="button" data-kind="limit">限价单</button
+                ><button type="button" data-kind="market" class="selected">
+                  市价单
+                </button>
+              </div>
               <label
-                >订单类型<select id="order-kind">
-                  <option value="limit">限价单</option>
-                  <option value="market">市价单</option>
-                </select></label
-              ><label
                 ><span id="price-label">限价（¢）</span>
                 <div class="input-unit">
                   <input
@@ -182,6 +217,7 @@
                     min="0.001"
                     max="99.999"
                     step="0.1"
+                    value="99.9"
                     required
                   /><span>¢</span>
                 </div></label
@@ -200,12 +236,14 @@
                 </div></label
               >
               <div id="quick-sizes" class="quick-sizes">
-                <button type="button" data-size="10">10</button
-                ><button type="button" data-size="50">50</button
-                ><button type="button" data-size="100">100</button>
+                <button type="button" data-size="5">+5</button
+                ><button type="button" data-size="10">+10</button
+                ><button type="button" data-size="50">+50</button>
               </div>
               <label
                 >有效方式<select id="order-tif">
+                  <option value="FAK">FAK · 部分成交，余量取消</option>
+                  <option value="FOK">FOK · 必须全部成交</option>
                   <option value="GTC">GTC · 撤销前有效</option>
                   <option value="GTD">GTD · 指定到期</option>
                 </select></label
@@ -217,9 +255,16 @@
                 ><input
                   id="order-post-only"
                   type="checkbox"
-                />只挂单（Post-only）</label
+                  role="switch"
+                /><span>只挂单（Post-only）</span
+                ><span id="post-only-state" class="muted">关</span></label
               >
-              <dl id="order-estimate" class="estimate"></dl>
+              <dl id="order-estimate" class="estimate">
+                <dt id="estimate-label">买入金额</dt>
+                <dd id="estimate-value">--</dd>
+                <dt>价格保护</dt>
+                <dd id="estimate-guard">--</dd>
+              </dl>
               <p id="ticket-position" class="inline-note"></p>
               <p id="trade-notice" class="inline-note"></p>
               <button type="button" id="connect-trading" class="secondary">
@@ -242,10 +287,16 @@
         <section class="workspace-account">
           <div class="pane-title">
             <h2>当前市场 · 持仓与挂单</h2>
-            <button id="refresh-detail-account" class="quiet">刷新</button>
+            <button id="refresh-detail-account" class="quiet">
+            刷新<span class="refresh-time"></span>
+          </button>
           </div>
           <div id="detail-positions"></div>
           <div id="detail-orders"></div>
+          <div class="pane-title">
+            <h2>当前市场 · 账户活动</h2>
+          </div>
+          <div id="detail-activity"></div>
         </section>
       </section>
       <section id="view-account" class="view" hidden>
@@ -254,7 +305,9 @@
             <span class="eyebrow">账户</span>
             <h1>持仓与挂单</h1>
           </div>
-          <button id="refresh-account" class="quiet">刷新账户</button>
+          <button id="refresh-account" class="quiet">
+            刷新账户<span class="refresh-time"></span>
+          </button>
         </div>
         <div id="account-summary" class="account-metrics"></div>
         <section class="data-section">
@@ -278,14 +331,43 @@
           <div id="orders"></div>
           <div id="unresolved"></div>
         </section>
-        <details class="data-section">
-          <summary>已结算未赎回 <span id="redeemable-count"></span></summary>
-          <div id="redeemable"></div>
-        </details>
         <section class="data-section">
-          <h2>账户活动</h2>
-          <div id="activity"></div>
-          <button id="more-activity" hidden>更多活动</button>
+          <div id="history-tabs" class="sub-tabs" role="group" aria-label="历史记录">
+            <button type="button" data-history="activity" class="selected">
+              账户活动</button
+            ><button type="button" data-history="redeemable">
+              已结算未赎回 <span id="redeemable-count"></span>
+            </button>
+          </div>
+          <div id="history-redeemable" hidden>
+            <div id="redeemable"></div>
+          </div>
+          <div id="history-activity">
+            <div id="activity"></div>
+            <div class="pager">
+              <button id="activity-prev" class="quiet" disabled>上一页</button>
+              <span id="activity-page" class="muted"></span>
+              <button id="activity-next" class="quiet" disabled>下一页</button>
+            </div>
+          </div>
+        </section>
+      </section>
+      <section id="view-wallet" class="view" hidden>
+        <div class="page-heading">
+          <div>
+            <h1>钱包</h1>
+          </div>
+          <div class="heading-actions">
+            <button id="deposit-open" class="primary">充值</button>
+            <button id="refresh-deposit" class="quiet">
+              刷新到账状态<span class="refresh-time"></span>
+            </button>
+          </div>
+        </div>
+        <div id="deposit-metrics"></div>
+        <section class="data-section">
+          <h2>出入金记录</h2>
+          <div id="deposit-history"></div>
         </section>
       </section>
       <section id="view-trades" class="view" hidden>
@@ -294,13 +376,134 @@
             <span class="eyebrow">市场动态</span>
             <h1>全市场成交</h1>
           </div>
-          <button id="refresh-trades" class="quiet">刷新</button>
+          <button id="refresh-trades" class="quiet">
+            刷新<span class="refresh-time"></span>
+          </button>
         </div>
         <p class="inline-note">
           每 10 秒更新最新成交。浏览历史时暂停自动刷新。
         </p>
         <div id="trades"></div>
         <button id="more-trades" hidden>更多成交</button>
+      </section>
+      <section id="view-fees" class="view" hidden>
+        <div class="page-heading">
+          <div>
+            <span class="eyebrow">费用说明</span>
+            <h1>手续费</h1>
+          </div>
+          <a
+            href="https://docs.polymarket.com/trading/fees"
+            target="_blank"
+            rel="noopener noreferrer"
+            >官方文档 ↗</a
+          >
+        </div>
+        <section class="data-section">
+          <h2>怎么算</h2>
+          <p class="formula">手续费 = 股数 × 费率 × 成交价 × (1 − 成交价)</p>
+          <p>
+            费率只按市场类别定，不随价格变化。公式里随价格变化的是
+            <b>成交价 × (1 − 成交价)</b>：30¢ 和 70¢ 的这个乘积相同，所以买同样的股数，两边扣的钱一样。
+          </p>
+          <p>
+            只有吃单付费，挂单等别人来吃不收费。扣下的手续费每天按类别返还一部分给做市方。
+          </p>
+        </section>
+        <section class="data-section">
+          <h2>同样买 100 股，科技市场（费率 4%）</h2>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>成交价</th>
+                  <th>花费</th>
+                  <th>手续费</th>
+                  <th>占花费</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>5¢</td>
+                  <td>$5.00</td>
+                  <td>$0.19</td>
+                  <td>3.8%</td>
+                </tr>
+                <tr>
+                  <td>30¢</td>
+                  <td>$30.00</td>
+                  <td>$0.84</td>
+                  <td>2.8%</td>
+                </tr>
+                <tr>
+                  <td>50¢</td>
+                  <td>$50.00</td>
+                  <td>$1.00</td>
+                  <td>2.0%</td>
+                </tr>
+                <tr>
+                  <td>70¢</td>
+                  <td>$70.00</td>
+                  <td>$0.84</td>
+                  <td>1.2%</td>
+                </tr>
+                <tr>
+                  <td>95¢</td>
+                  <td>$95.00</td>
+                  <td>$0.19</td>
+                  <td>0.2%</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="inline-note">
+            30¢ 和 70¢ 的手续费同为 $0.84，但 30¢ 只花了 $30，所以占花费的比例更高。
+          </p>
+        </section>
+        <section class="data-section">
+          <h2>各类市场的费率</h2>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>类别</th>
+                  <th>吃单费率</th>
+                  <th>100 股在 50¢ 的手续费</th>
+                  <th>返还做市方</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>加密</td>
+                  <td>7%</td>
+                  <td>$1.75</td>
+                  <td>20%</td>
+                </tr>
+                <tr>
+                  <td>体育、经济、文化、天气、其他</td>
+                  <td>5%</td>
+                  <td>$1.25</td>
+                  <td>15% 或 25%</td>
+                </tr>
+                <tr>
+                  <td>金融、政治、提及、科技</td>
+                  <td>4%</td>
+                  <td>$1.00</td>
+                  <td>25%</td>
+                </tr>
+                <tr>
+                  <td>地缘</td>
+                  <td>0</td>
+                  <td>$0.00</td>
+                  <td>—</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="inline-note">
+            单个市场以它自己的 feeSchedule.rate 为准，下单面板的「手续费」一行读的就是这个值。费率表来自官方文档，返还比例按文档所列类别。
+          </p>
+        </section>
       </section>
     </main>
     <footer>
@@ -320,6 +523,15 @@
         <button id="abort-confirm">返回修改</button
         ><button id="submit-confirm" class="primary">确认提交</button>
       </div>
+    </dialog>
+    <dialog id="deposit-dialog">
+      <form method="dialog">
+        <div class="dialog-heading">
+          <h2>充值</h2>
+          <button aria-label="关闭">×</button>
+        </div>
+      </form>
+      <div id="deposit-dialog-content"></div>
     </dialog>
     <dialog id="settings-dialog">
       <form method="dialog">

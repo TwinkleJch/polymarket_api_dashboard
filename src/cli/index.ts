@@ -4,9 +4,7 @@
  *
  * 用法： tsx src/cli/index.ts <命令> [参数]
  *
- * 只实现了第一阶段（只读）的命令。下单命令要等 session-key 权限批下来、
- * 且 trading 模块完成后再加 —— 但接口位置已经留好。
- */
+ * 交易命令需要本机配置订单签名器；旧版邮箱 Proxy Wallet 不要求 Session Key。 */
 
 // ⚠️ 必须第一个导入：它负责在 Node 的 fetch 发生任何调用之前装好代理
 // dispatcher。少了这行，在挂了代理的机器上所有网络请求都会以
@@ -19,6 +17,7 @@ import { runGeoCheck } from '../core/geoblock.js';
 import * as gamma from '../core/gamma.js';
 import * as clob from '../core/clob.js';
 import * as account from '../core/account.js';
+import * as bridge from '../core/bridge.js';
 import {
   table,
   truncate,
@@ -159,6 +158,10 @@ ${bold('只读命令（无需任何密钥）')}
       --address <0x…>      同上
       --type <t>           TRADE|REDEEM|MERGE|SPLIT
       --limit N
+
+  ${color('deposit', 'cyan')}                   申请入金地址并查看到账状态
+      --address <0x…>      同上。不转账，只打印收款地址
+      --json               输出原始 JSON
 
 ${bold('诊断命令')}
   ${color('check-env', 'cyan')}                 检查配置与连通性
@@ -852,6 +855,73 @@ async function cmdActivity(args: ParsedArgs): Promise<void> {
   }));
 }
 
+/** 入金地址。公开 Bridge 接口，不签名、不转账。 */
+async function cmdDeposit(args: ParsedArgs): Promise<void> {
+  const config = loadReadonlyConfig();
+  const address =
+    flagString(args.flags, 'address') ?? (config.walletAddress ?? requireWalletAddress(config));
+
+  const overview = await bridge.getDepositOverview(address);
+
+  if (flagBool(args.flags, 'json')) {
+    output(prettyJson(overview));
+    return;
+  }
+
+  output(bold(`入金地址 — ${address}`));
+  output(dim('转到下面的收款地址，不是转到你的钱包地址。转错币种或地址类型可能无法找回。'));
+  output('');
+  output(`  EVM      ${overview.addresses.evm}`);
+  output(dim('           Ethereum / Polygon / Arbitrum / Base / BNB / Optimism'));
+  output(`  Solana   ${overview.addresses.svm}`);
+  output(`  Tron     ${overview.addresses.tron}`);
+  output(`  Bitcoin  ${overview.addresses.btc}`);
+  output('');
+
+  const chains = new Map<string, number>();
+  for (const asset of overview.assets) {
+    const current = chains.get(asset.chainName);
+    chains.set(
+      asset.chainName,
+      current === undefined ? asset.minCheckoutUsd : Math.min(current, asset.minCheckoutUsd),
+    );
+  }
+  output(bold(`可充值 ${chains.size} 条链`));
+  output(
+    [...chains]
+      .map(([name, min]) => `${name} $${min}`)
+      .join(dim(' · ')),
+  );
+  output('');
+
+  if (overview.transactions.length === 0) {
+    output(dim('这四组收款地址上还没有入金记录。'));
+    return;
+  }
+
+  const assetOf = (chainId: string, tokenAddress: string) =>
+    overview.assets.find(
+      (asset) => asset.chainId === chainId && asset.token.address === tokenAddress,
+    );
+  const amountText = (item: (typeof overview.transactions)[number]): string => {
+    const asset = assetOf(item.fromChainId, item.fromTokenAddress);
+    const decimals = asset?.token.decimals ?? 6;
+    const raw = BigInt(item.fromAmountBaseUnit);
+    const scale = 10n ** BigInt(decimals);
+    const whole = raw / scale;
+    const fraction = (raw % scale).toString().padStart(decimals, '0').replace(/0+$/, '');
+    const quantity = fraction === '' ? whole.toString() : `${whole}.${fraction}`;
+    return `${quantity} ${asset?.token.symbol ?? ''}`.trim();
+  };
+  const rows = overview.transactions.map((item) => [
+    item.createdTimeMs === undefined ? '—' : formatRelativeTime(Math.floor(item.createdTimeMs / 1000)),
+    assetOf(item.fromChainId, item.fromTokenAddress)?.chainName ?? item.fromChainId,
+    amountText(item),
+    item.status,
+  ]);
+  output(table(['时间', '来源链', '数量', '状态'], rows));
+}
+
 /** 只读链路自检：把所有只读能力跑一遍。 */
 async function cmdSelftest(): Promise<void> {
   output(bold('只读链路自检'));
@@ -1027,6 +1097,10 @@ async function main(): Promise<void> {
 
       case 'activity':
         await cmdActivity(args);
+        break;
+
+      case 'deposit':
+        await cmdDeposit(args);
         break;
 
       case 'check-env':

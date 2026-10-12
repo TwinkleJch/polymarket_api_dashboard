@@ -24,6 +24,11 @@ export const ENDPOINTS = {
   data: 'https://data-api.polymarket.com',
   /** Relayer —— 代提交钱包交易，用户无需持有 POL 付 gas。 */
   relayer: 'https://relayer-v2.polymarket.com',
+  /**
+   * Bridge —— 入金地址与到账状态。公开接口，只需要钱包地址。
+   * 官网充值页在日本 IP 下会被地区提示拦住，这个接口不受那一层影响。
+   */
+  bridge: 'https://bridge.polymarket.com',
   /** 地区自检端点。注意：在 polymarket.com 上，不在 API 域名。 */
   geoblock: 'https://polymarket.com/api/geoblock',
 } as const;
@@ -140,9 +145,10 @@ export function loadTradingConfig(): TradingConfig {
   const signerPrivateKey = optional('POLYMARKET_SIGNER_PRIVATE_KEY');
   if (signerPrivateKey === undefined) {
     throw new ConfigError(
-      '尚未填写 Session Key，请在本机 .env.trading 中配置后重试',
-      '请在本机 .env.trading 中填写已获授权的 Session Key，再点击检查并连接。\n' +
-        '使用已授权的 Session Key 无需再次申请 Builder 管理权限。',
+      '尚未配置订单签名器，请在本机 .env.trading 中配置后重试',
+      '请在本机 .env.trading 中填写订单签名私钥，再点击检查并连接。\n' +
+        'Deposit Wallet 可填写已授权的 Session Key；旧版邮箱 Proxy Wallet 应填写账户 signer。\n' +
+        'Builder/Relayer API 凭证只能鉴权请求，不能替代订单签名器。',
     );
   }
   if (!/^0x[0-9a-fA-F]{64}$/.test(signerPrivateKey)) {

@@ -237,7 +237,12 @@ test("预览过期、地区限制、余额不足均不提交", async () => {
   assert.equal(expired.sent(), 0);
   const blocked = await harness({
     geo: async () =>
-      ({ blocked: true }) as Awaited<ReturnType<TradingDependencies["geo"]>>,
+      ({
+        blocked: false,
+        country: "IR",
+        region: "",
+        ip: "198.51.100.10",
+      }) as Awaited<ReturnType<TradingDependencies["geo"]>>,
   });
   await assert.rejects(blocked.engine.preview(input), /地区/);
   assert.equal(blocked.sent(), 0);
@@ -359,10 +364,29 @@ test("连接检查只认证和读取账户，不构单或提交，连接后固�
   await h.engine.checkAccount();
   assert.equal(h.sent(), 0);
 });
-test("地区受限或缺少余额时，连接检查明确返回不可买入", async () => {
+test("日本前端 geoblock 不影响 API 买入，受限地区仍明确返回不可买入", async () => {
+  const japan = await harness({
+    geo: async () =>
+      ({
+        blocked: true,
+        country: "JP",
+        region: "13",
+        ip: "198.51.100.11",
+      }) as Awaited<ReturnType<TradingDependencies["geo"]>>,
+  });
+  const japanStatus = await japan.engine.checkAccount();
+  assert.equal(japanStatus.readiness?.regionBlocked, false);
+  assert.equal(japanStatus.readiness?.canBuy, true);
+  assert.equal(japan.sent(), 0);
+
   const blocked = await harness({
     geo: async () =>
-      ({ blocked: true }) as Awaited<ReturnType<TradingDependencies["geo"]>>,
+      ({
+        blocked: false,
+        country: "IR",
+        region: "",
+        ip: "198.51.100.12",
+      }) as Awaited<ReturnType<TradingDependencies["geo"]>>,
   });
   assert.equal((await blocked.engine.checkAccount()).readiness?.canBuy, false);
   assert.equal(blocked.sent(), 0);

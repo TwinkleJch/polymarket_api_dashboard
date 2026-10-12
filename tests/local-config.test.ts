@@ -18,15 +18,25 @@ test("本机密钥热重载只接收白名单字段，删除文件后恢复基�
     assert.equal(env.POLYMARKET_SIGNER_PRIVATE_KEY, undefined);
     await writeFile(
       file,
-      "POLYMARKET_SIGNER_PRIVATE_KEY=local-key\nPOLYMARKET_ENABLE_TRADING=1\nHTTP_PROXY=http://untrusted.invalid\n",
+      "POLYMARKET_SIGNER_PRIVATE_KEY=local-key\n" +
+        "POLYMARKET_BUILDER_API_KEY=builder-key\n" +
+        "POLYMARKET_BUILDER_SECRET=builder-secret\n" +
+        "POLYMARKET_BUILDER_PASSPHRASE=builder-passphrase\n" +
+        "POLYMARKET_ENABLE_TRADING=1\nHTTP_PROXY=http://untrusted.invalid\n",
     );
     reload();
     assert.equal(env.POLYMARKET_SIGNER_PRIVATE_KEY, "local-key");
+    assert.equal(env.POLYMARKET_BUILDER_API_KEY, "builder-key");
+    assert.equal(env.POLYMARKET_BUILDER_SECRET, "builder-secret");
+    assert.equal(env.POLYMARKET_BUILDER_PASSPHRASE, "builder-passphrase");
     assert.equal(env.POLYMARKET_ENABLE_TRADING, "1");
     assert.equal(env.HTTP_PROXY, undefined);
     await rm(file);
     reload();
     assert.equal(env.POLYMARKET_SIGNER_PRIVATE_KEY, undefined);
+    assert.equal(env.POLYMARKET_BUILDER_API_KEY, undefined);
+    assert.equal(env.POLYMARKET_BUILDER_SECRET, undefined);
+    assert.equal(env.POLYMARKET_BUILDER_PASSPHRASE, undefined);
     assert.equal(env.POLYMARKET_ENABLE_TRADING, "0");
   } finally {
     await rm(dir, { recursive: true, force: true });

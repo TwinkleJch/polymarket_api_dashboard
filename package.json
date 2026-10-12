@@ -22,6 +22,7 @@
     "trades": "tsx src/cli/index.ts trades",
     "positions": "tsx src/cli/index.ts positions",
     "activity": "tsx src/cli/index.ts activity",
+    "deposit": "tsx src/cli/index.ts deposit",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.ts",
     "trading:check": "tsx src/cli/trading-check.ts"

@@ -90,7 +90,16 @@ export interface Position {
 }
 
 /** 一条账户活动记录。 */
-export type ActivityType = 'TRADE' | 'SPLIT' | 'MERGE' | 'REDEEM' | 'REWARD' | 'CONVERSION' | 'YIELD';
+export type ActivityType =
+  | 'TRADE'
+  | 'SPLIT'
+  | 'MERGE'
+  | 'REDEEM'
+  | 'REWARD'
+  | 'CONVERSION'
+  | 'YIELD'
+  | 'DEPOSIT'
+  | 'WITHDRAWAL';
 
 export interface Activity {
   wallet: string;
@@ -451,6 +460,9 @@ export async function listActivity(options: {
   } = options;
 
   const types = type === undefined ? [] : Array.isArray(type) ? type : [type];
+  // 官网的充值和提现在活动里，但两个版本默认都排除。
+  // 只有明确要这两类时才打开，避免普通活动列表混进转账。
+  const includeTransfers = types.some((item) => item === 'DEPOSIT' || item === 'WITHDRAWAL');
 
   const page = await fetchPage(
     version === 2 ? '/v2/activity' : '/activity',
@@ -467,6 +479,9 @@ export async function listActivity(options: {
       sortBy,
       sortDirection,
       ...(types.length === 0 ? {} : { type: types.join(',') }),
+      ...(includeTransfers
+        ? { [version === 2 ? 'exclude_deposits_withdrawals' : 'excludeDepositsWithdrawals']: false }
+        : {}),
     },
     normalizeActivity,
   );

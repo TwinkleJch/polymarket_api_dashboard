@@ -66,6 +66,7 @@ const date = (v) => {
   return Number.isNaN(d.getTime())
     ? "--"
     : d.toLocaleString("zh-CN", {
+        year: "numeric",
         month: "2-digit",
         day: "2-digit",
         hour: "2-digit",
@@ -119,7 +120,48 @@ function empty(node, text) {
 function busy(node) {
   set(node, el("div", { class: "loading", text: "正在获取数据…" }));
 }
+function stamp(button) {
+  const time = button.querySelector(".refresh-time");
+  if (time)
+    time.textContent = new Date().toLocaleTimeString("zh-CN", {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+}
+function refreshing(button, work) {
+  if (button.dataset.busy === "1") return Promise.resolve();
+  const label = [...button.childNodes].find((node) => node.nodeType === 3);
+  const original = label?.textContent ?? "";
+  button.dataset.busy = "1";
+  button.disabled = true;
+  // 只改原有文字，不往按钮里插新节点，否则每点一次就多一段「刷新中」。
+  if (label) label.textContent = "刷新中 ";
+  const spin = el("span", { class: "spin", "aria-hidden": "true" });
+  button.insertBefore(spin, button.querySelector(".refresh-time"));
+  return Promise.resolve()
+    .then(work)
+    .then(
+      (value) => {
+        stamp(button);
+        return value;
+      },
+      (error) => {
+        stamp(button);
+        throw error;
+      },
+    )
+    .finally(() => {
+      spin.remove();
+      if (label) label.textContent = original;
+      button.disabled = false;
+      delete button.dataset.busy;
+    });
+}
 function table(headers, rows) {
+  const numeric = headers.map((_, index) =>
+    rows.some((row) => row.children[index]?.classList.contains("num")),
+  );
   return el(
     "div",
     { class: "table-wrap" },
@@ -132,7 +174,9 @@ function table(headers, rows) {
         el(
           "tr",
           {},
-          headers.map((h) => el("th", { text: h })),
+          headers.map((h, index) =>
+            el("th", { class: numeric[index] ? "num" : "", text: h }),
+          ),
         ),
       ),
       el("tbody", {}, rows),
@@ -187,6 +231,11 @@ const state = {
   ].includes(browse?.sort)
     ? browse.sort
     : "volume24hr",
+  deadline: ["", "2026-11-01", "2026-12-01", "2027-01-01"].includes(
+    browse?.deadline,
+  )
+    ? browse.deadline
+    : "2026-11-01",
   page: 1,
   hasMore: false,
   listGeneration: 0,
@@ -209,6 +258,7 @@ const state = {
   ordersError: null,
   activity: [],
   activityCursor: null,
+  activityPage: 0,
   trades: [],
   tradesCursor: null,
   browseTrades: false,
@@ -275,11 +325,51 @@ function eventHref(event, market, token) {
     (params.size ? "?" + params : "")
   );
 }
+function parsePolymarketMarketUrl(value) {
+  const raw = String(value ?? "").trim();
+  if (!raw || raw.length > 2048) throw new Error("请粘贴完整的 Polymarket 市场链接");
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new Error("链接格式无效，请粘贴 https://polymarket.com/zh/event/.../... 链接");
+  }
+  if (url.protocol !== "https:" || !["polymarket.com", "www.polymarket.com"].includes(url.hostname.toLowerCase()))
+    throw new Error("只接受 Polymarket 官方 https 链接");
+  const parts = url.pathname.split("/").filter(Boolean);
+  const eventIndex = parts.indexOf("event");
+  const eventSlug = eventIndex >= 0 ? parts[eventIndex + 1] : "";
+  const marketSlug = eventIndex >= 0 ? parts[eventIndex + 2] : "";
+  // 官网事件页只有 /event/{slug} 一段；具体市场才会再带一段市场名。
+  if (!eventSlug || !/^[a-z0-9-]+$/.test(eventSlug))
+    throw new Error("链接格式无效，请粘贴 https://polymarket.com/zh/event/... 链接");
+  if (marketSlug && !/^[a-z0-9-]+$/.test(marketSlug))
+    throw new Error("链接中的市场名称无效，请重新从 Polymarket 复制");
+  return { eventSlug, marketSlug };
+}
+async function openMarketUrl(value) {
+  const { eventSlug, marketSlug } = parsePolymarketMarketUrl(value);
+  const event = await api("/api/event?slug=" + encodeURIComponent(eventSlug));
+  const markets = event.markets ?? [];
+  // 只给了事件链接时，优先定位到还在交易的市场，否则取第一个。
+  const market = marketSlug
+    ? markets.find((item) => item.slug === marketSlug)
+    : (markets.find((item) => !item.closed && item.active !== false) ??
+      markets[0]);
+  if (!market) throw new Error("找不到这个市场，可能已下架或链接已变化");
+  const token = arr(market.clobTokenIds)[0];
+  if (!token) throw new Error("这个市场暂时没有可交易的结果 token");
+  location.hash = eventHref(event, market, token);
+}
 function marketLabel(market, event = state.event) {
-  return (
+  const label =
     market.groupItemTitle ||
-    (event?.markets?.length === 1 ? event.title : market.question)
-  );
+    (event?.markets?.length === 1 ? event.title : market.question);
+  // 官网分组名的日期格式不统一，有的是“10 月 12 日”，有的是“10月13日”。
+  // 空格既会出现在数字前面，也会出现在数字后面，两个方向都去掉。
+  return String(label ?? "")
+    .replace(/(\d)\s+([年月日时分秒])/g, "$1$2")
+    .replace(/([年月日时分秒])\s+(\d)/g, "$1$2");
 }
 function activeMarkets(event) {
   return (event.markets ?? []).filter(
@@ -382,6 +472,7 @@ async function loadMarkets(reset = true) {
     category: state.category,
     query: state.query,
     sort: state.sort,
+    deadline: state.deadline,
   });
   const generation = ++state.listGeneration;
   if (reset) {
@@ -406,7 +497,8 @@ async function loadMarkets(reset = true) {
       );
       events = results
         .filter((r) => r.status === "fulfilled")
-        .map((r) => r.value);
+        .map((r) => r.value)
+        .filter((event) => beforeDeadline(event, state.deadline));
       const failed = results.filter((r) => r.status === "rejected").length;
       if (failed) toast(failed + " 个自选市场加载失败，收藏已保留，请刷新重试");
     } else if (state.query) {
@@ -414,7 +506,9 @@ async function loadMarkets(reset = true) {
         "/api/search?" +
           new URLSearchParams({ q: state.query, page: String(state.page) }),
       );
-      events = data.events ?? [];
+      events = (data.events ?? []).filter((event) =>
+        beforeDeadline(event, state.deadline),
+      );
       if (generation === state.listGeneration && data.notice)
         $("#search-context").textContent = data.notice;
       hasMore =
@@ -431,6 +525,7 @@ async function loadMarkets(reset = true) {
             ...(state.cursor ? { cursor: state.cursor } : {}),
             order: state.sort,
             ...(state.subtag ? { tag: state.subtag } : {}),
+            ...(state.deadline ? { endBefore: state.deadline } : {}),
           }),
       );
       events = data.events;
@@ -450,6 +545,7 @@ async function loadMarkets(reset = true) {
     renderMarkets();
     $("#last-update").textContent =
       "市场更新 " + new Date().toLocaleTimeString("zh-CN");
+    stamp($("#refresh-markets"));
   } catch (error) {
     if (generation === state.listGeneration) {
       if (reset) showError($("#markets-list"), error);
@@ -546,7 +642,9 @@ async function route() {
   const params = new URLSearchParams(query);
   state.view = pathname?.startsWith("event/")
     ? "detail"
-    : ["markets", "favorites", "account", "trades"].includes(pathname)
+    : ["markets", "favorites", "account", "wallet", "trades", "fees"].includes(
+          pathname,
+        )
       ? pathname
       : "markets";
   if (previousView !== state.view)
@@ -583,10 +681,13 @@ async function route() {
       return;
     }
     await openEvent(slug, params.get("market"), params.get("token"));
+    void loadActivity(true);
   } else if (state.view === "account") {
     void loadAccount();
     void loadOrders();
     void loadActivity(true);
+  } else if (state.view === "wallet") {
+    void loadDeposit();
   } else {
     state.browseTrades = false;
     void loadTrades(true);
@@ -675,10 +776,19 @@ async function openEvent(slug, marketId, tokenId) {
 }
 function renderOutcomes() {
   const query = $("#outcome-filter").value.trim().toLowerCase();
-  const markets = (state.event?.markets ?? []).filter((m) =>
+  // 已结束、下架或停用的市场不进结果列表，避免和仍在交易的混在一起。
+  const open = (state.event?.markets ?? [])
+    .filter((m) => !m.closed && !m.archived && m.active !== false)
+    .sort((a, b) => {
+      // 按截止日期从近到远；没有日期的放在最后，保持原顺序。
+      const ta = Date.parse(a.endDate ?? ""),
+        tb = Date.parse(b.endDate ?? "");
+      return (Number.isNaN(ta) ? Infinity : ta) - (Number.isNaN(tb) ? Infinity : tb);
+    });
+  const markets = open.filter((m) =>
     marketLabel(m).toLowerCase().includes(query),
   );
-  $("#outcomes-count").textContent = String(state.event?.markets?.length ?? 0);
+  $("#outcomes-count").textContent = String(open.length);
   set(
     $("#outcomes"),
     markets.map((m) =>
@@ -980,15 +1090,31 @@ function drawChart(raw) {
     visibility: "hidden",
   });
   svg.addEventListener("pointermove", (e) => {
-    const r = svg.getBoundingClientRect(),
-      px = ((e.clientX - r.left) / r.width) * 620,
-      t = minT + ((px - 10) / 548) * (maxT - minT);
-    let nearest = points[0];
-    for (const p of points)
-      if (Math.abs(p.timestamp - t) < Math.abs(nearest.timestamp - t))
-        nearest = p;
-    marker.setAttribute("x1", x(nearest.timestamp));
-    marker.setAttribute("x2", x(nearest.timestamp));
+    const r = svg.getBoundingClientRect();
+    // 图按比例居中，四周有空白。鼠标要按曲线的实际边界算，不能按整张图的宽高。
+    const scale = Math.min(r.width / 620, r.height / 220);
+    if (scale <= 0) return;
+    const px = (e.clientX - r.left - (r.width - 620 * scale) / 2) / scale,
+      py = (e.clientY - r.top - (r.height - 220 * scale) / 2) / scale,
+      t = minT + ((px - 10) / 548) * (maxT - minT),
+      price = minP + ((185 - py) / 165) * (maxP - minP);
+    let nearest = points[0],
+      best = Infinity;
+    for (let i = 0; i < points.length - 1; i++) {
+      const a = points[i],
+        b = points[i + 1];
+      const span = b.timestamp - a.timestamp || 1,
+        f = Math.min(1, Math.max(0, (t - a.timestamp) / span)),
+        dx = x(a.timestamp) + (x(b.timestamp) - x(a.timestamp)) * f - px,
+        dy = y(a.price) + (y(b.price) - y(a.price)) * f - py,
+        d = dx * dx + dy * dy;
+      if (d < best) {
+        best = d;
+        nearest = Math.abs(a.timestamp - t) <= Math.abs(b.timestamp - t) ? a : b;
+      }
+    }
+    marker.setAttribute("x1", px);
+    marker.setAttribute("x2", px);
     marker.setAttribute("visibility", "visible");
     $("#chart-hover").textContent =
       date(nearest.timestamp) + " · " + pct(nearest.price);
@@ -1005,6 +1131,97 @@ function tradingReady() {
     state.trading?.connected &&
     state.trading?.enabled &&
     !state.trading?.unresolved?.length
+  );
+}
+function renderTradeChecks() {
+  const node = $("#trade-checks");
+  if (!node) return;
+  const market = state.market,
+    book = state.book,
+    trading = state.trading,
+    readiness = trading?.readiness;
+  const marketOk = Boolean(
+    market &&
+      !market.closed &&
+      !market.archived &&
+      market.active !== false &&
+      market.acceptingOrders === true,
+  );
+  const bookPrice = state.side === "BUY" ? book?.bestAsk : book?.bestBid;
+  const bookOk = Number.isFinite(Number(bookPrice)) && Number(bookPrice) > 0;
+  const accountOk = Boolean(
+    trading?.connected && trading.enabled && !trading.unresolved?.length,
+  );
+  const checks = [
+    {
+      label: "市场",
+      state: !market ? "wait" : marketOk ? "ok" : "bad",
+      value: !market ? "等待选择" : marketOk ? "接受订单" : "已关闭或不可交易",
+    },
+    {
+      label: "手续费",
+      state: market ? "ok" : "wait",
+      value: market ? feeText(market.feeSchedule) : "等待选择",
+    },
+    {
+      label: "盘口",
+      state: !book ? "wait" : bookOk ? "ok" : "bad",
+      value: !book
+        ? "等待行情"
+        : bookOk
+          ? "可用 " + cents(bookPrice)
+          : "暂无可成交报价",
+    },
+    {
+      label: "账户",
+      state: !trading ? "wait" : accountOk ? "ok" : "bad",
+      value: !trading
+        ? "等待检查"
+        : !trading.configured
+          ? "未配置"
+          : !trading.enabled
+            ? "交易开关未开启"
+            : trading.unresolved?.length
+              ? "有待核对订单"
+              : trading.connected
+                ? "已连接"
+                : "未连接",
+    },
+    {
+      label: "地区",
+      state: !readiness ? "wait" : readiness.regionBlocked ? "bad" : "ok",
+      value: !readiness
+        ? "连接账户后检查"
+        : readiness.regionBlocked
+          ? "API 不可用"
+          : "通过",
+    },
+    {
+      label: "余额 / 授权",
+      state: !readiness
+        ? "wait"
+        : readiness.collateralApproved && readiness.availableBalance > 0
+          ? "ok"
+          : "bad",
+      value: !readiness
+        ? "连接账户后检查"
+        : readiness.collateralApproved && readiness.availableBalance > 0
+          ? money(readiness.availableBalance) + " 可用"
+          : readiness.collateralApproved
+            ? "余额不足"
+            : "未授权",
+    },
+  ];
+  set(
+    node,
+    checks.map((check) =>
+      el(
+        "div",
+        { class: "trade-check " + check.state },
+        el("span", { class: "trade-check-label", text: check.label }),
+        el("span", { class: "trade-check-value", text: check.value }),
+      ),
+    ),
   );
 }
 function updateTicket(resetPrice = true) {
@@ -1052,7 +1269,13 @@ function updateTicket(resetPrice = true) {
     $("#order-price").step = String(book.tickSize * 100 || 0.1);
     $("#order-price").min = String(book.tickSize * 100 || 0.001);
     $("#order-price").max = String((1 - (book.tickSize || 0.00001)) * 100);
-    if (!state.priceEdited && (resetPrice || !$("#order-price").value)) {
+    // 市价单的价格是保护价，固定 99.9，不随盘口覆盖；限价单才跟盘口。
+    if (isMarketOrder()) {
+      if (!$("#order-price").value) $("#order-price").value = "99.9";
+    } else if (
+      !state.priceEdited &&
+      (resetPrice || !$("#order-price").value)
+    ) {
       const px = state.side === "BUY" ? book.bestAsk : book.bestBid;
       $("#order-price").value =
         px === undefined ? "" : Number((px * 100).toFixed(6));
@@ -1066,66 +1289,60 @@ function updateTicket(resetPrice = true) {
       cents(position.avgPrice)
     : "当前结果暂无持仓";
   updateEstimate();
+  renderTradeChecks();
+}
+function isMarketOrder() {
+  return $("#order-kind .selected")?.dataset.kind === "market";
 }
 function updateOrderKind() {
-  const market = $("#order-kind").value === "market";
-  const previous = $("#order-tif").value;
-  const options = market
-    ? [
-        ["FAK", "FAK · 部分成交，余量取消"],
-        ["FOK", "FOK · 必须全部成交"],
-      ]
-    : [
-        ["GTC", "GTC · 撤销前有效"],
-        ["GTD", "GTD · 指定到期"],
-      ];
-  set(
-    $("#order-tif"),
-    options.map(([value, label]) => el("option", { value, text: label })),
-  );
-  if (options.some((v) => v[0] === previous)) $("#order-tif").value = previous;
-  $("#post-only-field").hidden = market;
+  const market = isMarketOrder();
+  const allowed = market ? ["FAK", "FOK"] : ["GTC", "GTD"];
+  for (const option of $("#order-tif").options)
+    option.hidden = !allowed.includes(option.value);
+  if (!allowed.includes($("#order-tif").value))
+    $("#order-tif").value = allowed[0];
+  // 用占位隐藏，切换时表单高度不变。
+  $("#post-only-field").classList.toggle("slot-hidden", market);
   if (market) $("#order-post-only").checked = false;
-  $("#expiry-field").hidden = $("#order-tif").value !== "GTD";
-  $("#order-expiry").required = !$("#expiry-field").hidden;
+  $("#expiry-field").classList.toggle(
+    "slot-hidden",
+    $("#order-tif").value !== "GTD",
+  );
+  $("#order-expiry").required = !$("#expiry-field").classList.contains(
+    "slot-hidden",
+  );
   $("#price-label").textContent = market
     ? state.side === "BUY"
       ? "最高成交价（¢）"
       : "最低成交价（¢）"
     : "限价（¢）";
+  if (market) $("#order-price").value = "99.9";
   const amount = market && state.side === "BUY";
   $("#quantity-label").textContent = amount
     ? "总花费上限（含费）"
     : "数量（股）";
   $("#quantity-unit").textContent = amount ? "pUSD" : "股";
-  updateTicket();
+  updateEstimate();
 }
 function updateEstimate() {
   const quantity = Number($("#order-quantity").value),
     price = Number($("#order-price").value) / 100,
-    amount = $("#order-kind").value === "market" && state.side === "BUY";
+    amount = isMarketOrder() && state.side === "BUY";
   const value = amount ? quantity : quantity * price;
-  set(
-    $("#order-estimate"),
-    el("dt", {
-      text:
-        state.side === "BUY"
-          ? "买入金额" + (amount ? "（含费上限）" : "（不含费）")
-          : "卖出名义金额",
-    }),
-    el("dd", { text: Number.isFinite(value) ? money(value) : "--" }),
-    el("dt", { text: "价格保护" }),
-    el("dd", {
-      text: (state.side === "BUY" ? "不高于 " : "不低于 ") + cents(price),
-    }),
-  );
+  $("#estimate-label").textContent =
+    state.side === "BUY"
+      ? "买入金额" + (amount ? "（含费上限）" : "（不含费）")
+      : "卖出名义金额";
+  $("#estimate-value").textContent = Number.isFinite(value) ? money(value) : "--";
+  $("#estimate-guard").textContent =
+    (state.side === "BUY" ? "不高于 " : "不低于 ") + cents(price);
 }
 function draftFromForm() {
   return {
     tokenId: state.token,
     conditionId: state.market?.conditionId,
     side: state.side,
-    kind: $("#order-kind").value,
+    kind: isMarketOrder() ? "market" : "limit",
     price: Number($("#order-price").value) / 100,
     quantity: Number($("#order-quantity").value),
     timeInForce: $("#order-tif").value,
@@ -1235,9 +1452,8 @@ async function previewOrder(event) {
           } else save("poly:pending-order", null);
           throw error;
         } finally {
-          void refreshTrading();
-          void loadOrders();
-          void loadAccount();
+          // 现金只在重新检查账户时重读，status 返回的是上次的余额。
+          void connectTrading(false);
         }
       },
     );
@@ -1261,6 +1477,32 @@ function showOrderResult(result) {
   };
   toast((labels[result.status] ?? result.status) + " · " + result.orderId);
   $("#order-quantity").value = "";
+  // 已撮合的记录写入活动接口要几秒，到点再取一次，不用手动刷新。
+  if (result.status === "matched" || result.status === "delayed")
+    setTimeout(() => {
+      void loadActivity(true);
+    }, 4000);
+}
+let fundsLoading = false;
+async function loadHeaderFunds() {
+  if (fundsLoading) return;
+  fundsLoading = true;
+  try {
+    const [positions, trading] = await Promise.all([
+      api("/api/positions").catch(() => null),
+      api("/api/trading/status").catch(() => null),
+    ]);
+    const readiness = trading?.readiness;
+    const positionValue = (positions?.open ?? []).reduce(
+      (sum, position) => sum + Number(position.currentValue ?? 0),
+      0,
+    );
+    $("#header-portfolio").textContent =
+      readiness && positions ? money(readiness.balance + positionValue) : "—";
+    $("#header-cash").textContent = readiness ? money(readiness.balance) : "—";
+  } finally {
+    fundsLoading = false;
+  }
 }
 async function refreshTrading() {
   try {
@@ -1271,19 +1513,24 @@ async function refreshTrading() {
   updateTicket(false);
   renderUnresolved();
 }
-async function connectTrading() {
+async function connectTrading(interactive = true) {
   const buttons = [$("#connect-trading"), $("#settings-connect")];
   buttons.forEach((b) => (b.disabled = true));
   try {
     state.trading = await post("connect");
-    toast("账户检查完成");
-    showSettings();
+    if (interactive) {
+      toast("账户检查完成");
+      showSettings();
+    }
     void loadOrders();
     void loadAccount();
+    void loadActivity(true);
+    void loadHeaderFunds();
   } catch (error) {
     await refreshTrading();
     state.trading.error = error.message;
-    showSettings();
+    if (interactive) showSettings();
+    else toast("交易账户连接失败：" + error.message);
   } finally {
     buttons.forEach((b) => (b.disabled = false));
     updateTicket();
@@ -1380,8 +1627,7 @@ let accountRefreshing = false,
 function scheduleAccountRefresh() {
   clearTimeout(accountTimer);
   accountTimer = setTimeout(() => {
-    void loadAccount();
-    void loadOrders();
+    void connectTrading(false);
   }, 800);
 }
 async function loadAccount() {
@@ -1393,6 +1639,8 @@ async function loadAccount() {
     state.accountError = null;
     renderPositions($("#positions"), state.positions);
     renderPositions($("#redeemable"), data.redeemable ?? []);
+    // 挂单的市场名来自持仓，持仓回来后补一次。
+    renderOrders($("#orders"), state.orders);
     $("#redeemable-count").textContent = String(data.redeemable?.length ?? 0);
     const sum = (key) =>
       state.positions.reduce((a, p) => a + Number(p[key] ?? 0), 0);
@@ -1459,6 +1707,73 @@ async function openPosition(p) {
     toast(error.message);
   }
 }
+// 官网手续费按 fee = 成交额 × 费率 × (1 - 成交价) 收，只收吃单的一方。
+// 费率在 50¢ 时费用最高，价格越靠近 0 或 1 越低。
+function feeText(schedule) {
+  const rate = Number(schedule?.rate);
+  if (!Number.isFinite(rate) || rate <= 0) return "免手续费";
+  const who = schedule?.takerOnly === false ? "挂单与吃单均收费" : "仅吃单收费";
+  return "费率 " + Number((rate * 100).toFixed(2)) + "% · " + who;
+}
+function feeRate(position) {
+  const cost = Number(position.initialValue);
+  if (!Number.isFinite(cost) || cost <= 0) return "—";
+  return Number(((Number(position.entryFees) / cost) * 100).toFixed(2)) + "%";
+}
+function positionCard(p) {
+  const pnl = Number(p.totalPnl);
+  const cost = Number(p.initialValue);
+  // 结算为 1 时相对现价还能多拿的部分；现价高于 1 时没有可赢利空间。
+  const toWin = Math.max(0, Number(p.size) * (1 - Number(p.currentPrice)));
+  const metric = (label, value) =>
+    el(
+      "div",
+      {},
+      el("span", { text: label }),
+      el("strong", { class: "num", text: value }),
+    );
+  return el(
+    "article",
+    { class: "position-card" },
+    el(
+      "div",
+      { class: "position-main" },
+      positionLink(p),
+      el("div", {
+        class: "position-outcome",
+        text:
+          outcomeLabel(p.outcome) +
+          " " +
+          cents(p.avgPrice) +
+          " · " +
+          number(p.size) +
+          " 份额",
+      }),
+      el(
+        "dl",
+        { class: "position-fixed" },
+        metric("成本", money(cost)),
+        metric("手续费", money(p.entryFees) + " · " + feeRate(p)),
+      ),
+    ),
+    el(
+      "dl",
+      { class: "position-live" },
+      metric("当前价", cents(p.currentPrice)),
+      metric("市值", money(p.currentValue)),
+      metric("可赢利", money(toWin)),
+      el(
+        "div",
+        { class: "position-pnl " + (pnl >= 0 ? "up" : "down") },
+        el("span", { text: "盈亏" }),
+        el("strong", { class: "num", text: money(pnl) }),
+        el("em", {
+          text: cost > 0 ? Number(((pnl / cost) * 100).toFixed(2)) + "%" : "—",
+        }),
+      ),
+    ),
+  );
+}
 function renderPositions(node, positions) {
   if (!state.config.walletAddress) {
     empty(node, "尚未设置看盘钱包地址。");
@@ -1470,27 +1785,10 @@ function renderPositions(node, positions) {
   }
   set(
     node,
-    table(
-      ["市场 / 结果", "数量", "均价", "现价", "市值", "盈亏"],
-      positions.map((p) =>
-        el(
-          "tr",
-          {},
-          cell(
-            el(
-              "div",
-              {},
-              positionLink(p),
-              el("div", { class: "muted", text: outcomeLabel(p.outcome) }),
-            ),
-          ),
-          cell(number(p.size), "num"),
-          cell(cents(p.avgPrice), "num"),
-          cell(cents(p.currentPrice), "num"),
-          cell(money(p.currentValue), "num"),
-          cell(money(p.totalPnl), "num " + (p.totalPnl >= 0 ? "up" : "down")),
-        ),
-      ),
+    el(
+      "div",
+      { class: "position-list" },
+      positions.map((p) => positionCard(p)),
     ),
   );
 }
@@ -1516,6 +1814,16 @@ async function loadOrders() {
     ordersRefreshing = false;
   }
 }
+const orderTitles = new Map();
+function orderTitle(order) {
+  // 标题只从持仓记录取，不用当前打开的事件。详情页的市场名是短名，
+  // 用它会把「事件 · 结果」覆盖成只剩结果。
+  const position = state.positions.find(
+    (p) => p.conditionId === order.conditionId,
+  );
+  if (position?.title) orderTitles.set(order.conditionId, position.title);
+  return orderTitles.get(order.conditionId) || "";
+}
 function renderOrders(node, orders) {
   if (state.ordersError) {
     empty(node, state.ordersError);
@@ -1528,7 +1836,7 @@ function renderOrders(node, orders) {
   set(
     node,
     table(
-      ["结果 / 订单", "方向", "价格", "数量 / 已成交", "类型", "操作"],
+      ["市场 / 结果", "方向", "价格", "数量 / 已成交", "类型", "下单时间", "失效时间", "操作"],
       orders.map((o) =>
         el(
           "tr",
@@ -1537,8 +1845,11 @@ function renderOrders(node, orders) {
             el(
               "div",
               {},
-              el("span", { text: outcomeLabel(o.outcome) }),
-              el("div", { class: "muted mono", text: o.id.slice(0, 14) + "…" }),
+              el("span", { text: orderTitle(o) || "—" }),
+              el("div", {
+                class: "muted",
+                text: outcomeLabel(o.outcome),
+              }),
             ),
           ),
           cell(
@@ -1548,6 +1859,8 @@ function renderOrders(node, orders) {
           cell(cents(o.price), "num"),
           cell(number(o.originalSize) + " / " + number(o.sizeMatched), "num"),
           cell(o.orderType),
+          cell(date(o.createdAt)),
+          cell(o.orderType === "GTC" || !o.expiresAt ? "—" : date(o.expiresAt)),
           cell(
             el("button", {
               class: "danger",
@@ -1575,6 +1888,36 @@ function renderDetailAccount() {
     $("#detail-orders"),
     state.orders.filter((o) => o.conditionId === state.market?.conditionId),
   );
+  renderDetailActivity();
+}
+function renderDetailActivity() {
+  const node = $("#detail-activity");
+  if (!node) return;
+  const rows = visibleActivity().filter(
+    (a) => a.conditionId && a.conditionId === state.market?.conditionId,
+  );
+  if (!rows.length) {
+    empty(node, "这个市场暂无账户活动");
+    return;
+  }
+  set(
+    node,
+    table(
+      ["时间", "类型", "结果", "数量", "均价", "金额"],
+      rows.map((a) =>
+        el(
+          "tr",
+          {},
+          cell(date(a.timestamp)),
+          cell(a.type),
+          cell(outcomeLabel(a.outcome)),
+          cell(number(a.size), "num"),
+          cell(a.price ? cents(a.price) : "—", "num"),
+          cell(money(a.usdcSize), "num"),
+        ),
+      ),
+    ),
+  );
 }
 function confirmCancel(orders) {
   if (!orders.length) {
@@ -1600,7 +1943,7 @@ function confirmCancel(orders) {
           (failed ? "，" + failed + " 笔未撤销" : ""),
       );
       $("#confirm-dialog").close();
-      void loadOrders();
+      void connectTrading(false);
     },
   );
 }
@@ -1640,26 +1983,347 @@ function renderUnresolved() {
     ),
   );
 }
-async function loadActivity(reset) {
-  try {
-    const page = await api(
-      "/api/activity" +
-        (!reset && state.activityCursor
-          ? "?cursor=" + encodeURIComponent(state.activityCursor)
-          : ""),
+// 只展示 BNB Smart Chain。USDT 和 USDC 共用同一个 EVM 收款地址，
+// 但必须是官方支持的那两个合约，同名的其他合约不会被处理。
+// 二维码是这一个地址的静态图。地址变了就不能再显示，否则会扫到旧地址。
+const BNB_DEPOSIT_QR = "0x0000000000000000000000000000000000000000";
+const BNB_CHAIN_ID = "56";
+const BRIDGE_STATUS = {
+  DEPOSIT_DETECTED: "已发现转账",
+  PROCESSING: "处理中",
+  ORIGIN_TX_CONFIRMED: "来源链已确认",
+  SUBMITTED: "已提交",
+  COMPLETED: "已完成",
+  FAILED: "失败",
+};
+const POLYGON_CHAIN_ID = "137";
+// 一笔跨链在 Bridge 上会留下两条记录：来源链的转出，和目标链的到账。
+// 两条的 txHash 不同，但金额接近、时间只差几秒。配成对之后显示成一行。
+function bridgeTransfers(transactions) {
+  const rows = transactions.map((item, index) => ({ ...item, index }));
+  const used = new Set();
+  const transfers = [];
+  for (const row of rows) {
+    if (used.has(row.index)) continue;
+    const match = rows.find(
+      (other) =>
+        !used.has(other.index) &&
+        other.index !== row.index &&
+        other.status === row.status &&
+        other.fromChainId !== row.fromChainId &&
+        other.createdTimeMs !== undefined &&
+        row.createdTimeMs !== undefined &&
+        Math.abs(other.createdTimeMs - row.createdTimeMs) <= 60000,
     );
-    state.activity = reset ? page.data : [...state.activity, ...page.data];
-    state.activityCursor = page.nextCursor;
-    $("#more-activity").hidden = !page.hasMore || !page.nextCursor;
-    if (!state.activity.length) {
-      empty($("#activity"), "暂无账户活动");
-      return;
-    }
+    used.add(row.index);
+    if (match) used.add(match.index);
+    const [sent, received] = !match
+      ? [row, undefined]
+      : row.createdTimeMs <= match.createdTimeMs
+        ? [row, match]
+        : [match, row];
+    transfers.push({
+      time: (sent ?? received).createdTimeMs,
+      sent,
+      received,
+      status: row.status,
+    });
+  }
+  return transfers.sort((a, b) => (b.time ?? 0) - (a.time ?? 0));
+}
+function chainName(assets, chainId) {
+  return assets.find((asset) => asset.chainId === chainId)?.chainName ?? chainId;
+}
+function tokenAmount(assets, chainId, tokenAddress, baseUnit) {
+  const asset = assets.find(
+    (item) => item.chainId === chainId && item.token.address === tokenAddress,
+  );
+  const raw = BigInt(baseUnit || "0");
+  const decimals = asset?.token.decimals ?? 6;
+  const scale = 10n ** BigInt(decimals);
+  const whole = raw / scale;
+  const fraction = (raw % scale).toString().padStart(decimals, "0").replace(/0+$/, "");
+  const text = fraction === "" ? whole.toString() : whole.toString() + "." + fraction;
+  return text + " " + (asset?.token.symbol ?? "");
+}
+async function copyText(value) {
+  try {
+    await navigator.clipboard.writeText(value);
+    toast("地址已复制");
+  } catch {
+    toast("复制失败，请手动选择地址");
+  }
+}
+let depositLoading = false;
+async function loadDeposit() {
+  const node = $("#deposit-metrics");
+  const historyNode = $("#deposit-history");
+  if (!node || depositLoading) return;
+  if (!state.config.walletAddress) {
+    empty(node, "尚未设置看盘钱包地址，无法申请入金地址。");
+    return;
+  }
+  depositLoading = true;
+  if (!node.childElementCount) busy(node);
+  try {
+    const data = await api("/api/deposit");
+    const assets = data.assets ?? [];
+    const tokens = assets.filter(
+      (asset) =>
+        asset.chainId === BNB_CHAIN_ID && asset.token.symbol === "USDT",
+    );
+    const address = data.addresses?.evm ?? "";
+    const minimum = tokens.reduce(
+      (min, asset) => Math.min(min, asset.minCheckoutUsd),
+      Infinity,
+    );
+    const [transfers, pending, positions, trading] = await Promise.all([
+      api("/api/transfers"),
+      Promise.resolve(bridgeTransfers(data.transactions ?? [])),
+      api("/api/positions").catch(() => null),
+      api("/api/trading/status").catch(() => null),
+    ]);
+    const readiness = trading?.readiness;
+    const positionValue = (positions?.open ?? []).reduce(
+      (sum, position) => sum + Number(position.currentValue ?? 0),
+      0,
+    );
+    const positionCost = (positions?.open ?? []).reduce(
+      (sum, position) => sum + Number(position.totalCost ?? 0),
+      0,
+    );
+    const positionPnl = (positions?.open ?? []).reduce(
+      (sum, position) => sum + Number(position.unrealizedPnl ?? 0),
+      0,
+    );
+    const reserved =
+      readiness === undefined
+        ? null
+        : Math.max(0, readiness.balance - readiness.availableBalance);
+    const metrics = [
+      ["现金余额", readiness ? money(readiness.balance) : "未连接"],
+      ["挂单占用", reserved === null ? "未连接" : money(reserved)],
+      ["可用余额", readiness ? money(readiness.availableBalance) : "未连接"],
+      ["持仓市值", positions ? money(positionValue) : "—"],
+      ["持仓成本", positions ? money(positionCost) : "—"],
+      [
+        "持仓盈亏",
+        positions
+          ? (positionPnl > 0 ? "+" : "") + money(positionPnl)
+          : "—",
+      ],
+    ];
+    const recorded = (transfers.data ?? []).map((item) =>
+      Math.round(item.timestamp),
+    );
+    const settled = (transfer) =>
+      recorded.some(
+        (timestamp) => Math.abs(timestamp - (transfer.time ?? 0) / 1000) <= 120,
+      );
+    const bridgeAmount = (row) => {
+      const raw = row?.fromAmountBaseUnit;
+      if (raw === undefined) return null;
+      const asset = assets.find(
+        (item) =>
+          item.chainId === row.fromChainId &&
+          item.token.address.toLowerCase() === row.fromTokenAddress.toLowerCase(),
+      );
+      const decimals = asset?.token.decimals ?? 6;
+      return Number(raw) / 10 ** decimals;
+    };
+    const history = [
+      ...pending
+        .filter((transfer) => transfer.received === undefined || !settled(transfer))
+        .map((transfer) => ({
+          timestamp: (transfer.time ?? 0) / 1000,
+          type: transfer.sent?.fromChainId === POLYGON_CHAIN_ID ? "WITHDRAWAL" : "DEPOSIT",
+          sentAmount: bridgeAmount(transfer.sent),
+          usdcSize: bridgeAmount(transfer.received),
+          pending: true,
+          status: transfer.status,
+        })),
+      ...(transfers.data ?? []).map((item) => {
+        const match = pending.find(
+          (transfer) =>
+            transfer.received !== undefined &&
+            Math.abs((transfer.time ?? 0) / 1000 - item.timestamp) <= 120,
+        );
+        return {
+          ...item,
+          pending: false,
+          sentAmount: match ? bridgeAmount(match.sent) : null,
+        };
+      }),
+    ].sort((a, b) => b.timestamp - a.timestamp);
+    const feeOf = (item) =>
+      item.sentAmount === null || item.usdcSize === null
+        ? null
+        : item.sentAmount - item.usdcSize;
+    const totals = history.reduce(
+      (sum, item) => {
+        if (item.pending || item.usdcSize === null) return sum;
+        const key = item.type === "WITHDRAWAL" ? "out" : "in";
+        sum[key] += item.usdcSize;
+        const fee = feeOf(item);
+        if (fee !== null) {
+          sum.fee += fee;
+          sum.feeBase += item.sentAmount;
+        }
+        return sum;
+      },
+      { in: 0, out: 0, fee: 0, feeBase: 0 },
+    );
+    const netDeposit = totals.in - totals.out;
+    const totalAssets =
+      readiness && positions ? readiness.balance + positionValue : null;
+    const netLoss = totalAssets === null ? null : netDeposit - totalAssets;
+    metrics.push(
+      ["总资产", totalAssets === null ? "—" : money(totalAssets)],
+      ["净入金", money(netDeposit)],
+      ["净亏损", netLoss === null ? "—" : money(netLoss)],
+    );
+    set(
+      node,
+      el(
+        "div",
+        { class: "account-metrics wallet-metrics" },
+        metrics.map(([label, value]) =>
+          el(
+            "div",
+            { class: "metric" },
+            el("span", { text: label }),
+            el("strong", { text: value }),
+          ),
+        ),
+      ),
+    );
+    set(
+      historyNode,
+      history.length
+        ? el(
+            "div",
+            { class: "transfer-summary" },
+            [
+              ["入金合计", money(totals.in)],
+              ["出金合计", money(totals.out)],
+              ["净入金", money(totals.in - totals.out)],
+              [
+                "跨链费用",
+                totals.feeBase > 0
+                  ? money(totals.fee) +
+                    " · " +
+                    number((totals.fee / totals.feeBase) * 100, 2) +
+                    "%"
+                  : "—",
+              ],
+            ].map(([label, value]) =>
+              el(
+                "div",
+                {},
+                el("span", { text: label }),
+                el("strong", { text: value }),
+              ),
+            ),
+          )
+        : null,
+      history.length
+        ? table(
+            ["时间", "方向", "转出", "到账", "费用", "费率", "状态"],
+            history.map((item) => {
+              const fee = feeOf(item);
+              return el(
+                "tr",
+                {},
+                cell(item.timestamp ? date(item.timestamp) : "—"),
+                cell(item.type === "WITHDRAWAL" ? "出金" : "入金"),
+                cell(item.sentAmount === null ? "—" : money(item.sentAmount), "num"),
+                cell(item.usdcSize === null ? "确认中" : money(item.usdcSize), "num"),
+                cell(fee === null ? "—" : money(fee), "num"),
+                cell(
+                  fee === null || !item.sentAmount
+                    ? "—"
+                    : number((fee / item.sentAmount) * 100, 2) + "%",
+                  "num",
+                ),
+                cell(
+                  el("span", {
+                    class:
+                      "status " +
+                      (item.status === "FAILED"
+                        ? "down"
+                        : item.pending
+                          ? "warn"
+                          : "up"),
+                    text: item.pending
+                      ? (BRIDGE_STATUS[item.status] ?? item.status)
+                      : "已入账",
+                  }),
+                ),
+              );
+            }),
+          )
+        : el("p", { class: "inline-note", text: "还没有出入金记录。" }),
+    );
+    set(
+      $("#deposit-dialog-content"),
+      el("p", {
+        text:
+          "钱包里的网络选 BNB Smart Chain，币种选 USDT，转到下面这个地址，最低 $" +
+          number(Number.isFinite(minimum) ? minimum : 2, 0) +
+          "。到账后会计成 pUSD。这里只申请地址和查询到账，不会替你转账。",
+      }),
+      el(
+        "div",
+        { class: "deposit-address" },
+        el("code", { title: address, text: address || "没有拿到收款地址" }),
+        el("button", {
+          text: "复制",
+          disabled: address === "",
+          onclick: () => copyText(address),
+        }),
+      ),
+      address.toLowerCase() === BNB_DEPOSIT_QR.toLowerCase()
+        ? el("img", {
+            class: "deposit-qr",
+            src: "/deposit-bnb.png",
+            alt: "BNB 收款地址二维码",
+            width: "196",
+            height: "196",
+          })
+        : null,
+      tokens.length
+        ? null
+        : el("p", {
+            class: "error",
+            text: "当前没有查到 BNB 链上受支持的 USDT，先不要转账。",
+          }),
+    );
+  } catch (error) {
+    showError(node, error);
+  } finally {
+    depositLoading = false;
+  }
+}
+const ACTIVITY_PAGE_SIZE = 20;
+function visibleActivity() {
+  // 收益发放（YIELD）不在这里显示。
+  return state.activity.filter((a) => a.type !== "YIELD");
+}
+function renderActivity() {
+  const rows = visibleActivity();
+  const pages = Math.max(1, Math.ceil(rows.length / ACTIVITY_PAGE_SIZE));
+  state.activityPage = Math.min(state.activityPage, pages - 1);
+  const slice = rows.slice(
+    state.activityPage * ACTIVITY_PAGE_SIZE,
+    (state.activityPage + 1) * ACTIVITY_PAGE_SIZE,
+  );
+  if (!rows.length) empty($("#activity"), "暂无账户活动");
+  else
     set(
       $("#activity"),
       table(
-        ["时间", "类型", "市场", "结果", "数量", "金额"],
-        state.activity.map((a) =>
+        ["时间", "类型", "市场", "结果", "数量", "均价", "金额"],
+        slice.map((a) =>
           el(
             "tr",
             {},
@@ -1668,11 +2332,31 @@ async function loadActivity(reset) {
             cell(a.title),
             cell(outcomeLabel(a.outcome)),
             cell(number(a.size), "num"),
+            cell(a.price ? cents(a.price) : "—", "num"),
             cell(money(a.usdcSize), "num"),
           ),
         ),
       ),
     );
+  $("#activity-page").textContent = state.activityPage + 1 + " / " + pages;
+  $("#activity-prev").disabled = state.activityPage === 0;
+  // 游标还在就先放行，翻过去时再取下一页。
+  $("#activity-next").disabled =
+    state.activityPage >= pages - 1 && !state.activityCursor;
+}
+async function loadActivity(reset) {
+  try {
+    const page = await api(
+      "/api/activity" +
+        (!reset && state.activityCursor
+          ? "?cursor=" + encodeURIComponent(state.activityCursor)
+          : ""),
+    );
+    if (reset) state.activityPage = 0;
+    state.activity = reset ? page.data : [...state.activity, ...page.data];
+    state.activityCursor = page.hasMore ? page.nextCursor : null;
+    renderDetailActivity();
+    renderActivity();
   } catch (error) {
     showError($("#activity"), error);
   }
@@ -1723,6 +2407,13 @@ async function loadTrades(reset) {
   }
 }
 
+for (const dialog of all("dialog"))
+  dialog.addEventListener("click", (e) => {
+    if (e.target === dialog) dialog.close();
+  });
+$("#deposit-open").addEventListener("click", () =>
+  $("#deposit-dialog").showModal(),
+);
 $("#categories").addEventListener("click", (e) => {
   const button = e.target.closest("[data-category]");
   if (button) selectCategory(button.dataset.category);
@@ -1733,11 +2424,39 @@ $("#search-form").addEventListener("submit", (e) => {
   setSearchContext();
   void loadMarkets(true);
 });
+$("#market-url-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const form = e.currentTarget;
+  const button = form.querySelector("button[type=submit]");
+  const errorNode = $("#market-url-error");
+  errorNode.hidden = true;
+  button.disabled = true;
+  try {
+    await openMarketUrl($("#market-url").value);
+  } catch (error) {
+    errorNode.textContent = error.message;
+    errorNode.hidden = false;
+  } finally {
+    button.disabled = false;
+  }
+});
 $("#sort").addEventListener("change", () => {
   state.sort = $("#sort").value;
   void loadMarkets(true);
 });
-$("#refresh-markets").addEventListener("click", () => loadMarkets(true));
+function beforeDeadline(event, deadline) {
+  if (!deadline) return true;
+  const time = Date.parse(event.endDate ?? "");
+  return Number.isFinite(time) && time < Date.parse(deadline + "T00:00:00Z");
+}
+$("#deadline").value = state.deadline;
+$("#deadline").addEventListener("change", () => {
+  state.deadline = $("#deadline").value;
+  void loadMarkets(true);
+});
+$("#refresh-markets").addEventListener("click", () =>
+  refreshing($("#refresh-markets"), () => loadMarkets(true)),
+);
 $("#load-more").addEventListener("click", () => loadMarkets(false));
 $("#favorite-detail").addEventListener("click", () => {
   if (state.event) toggleFavorite(state.event);
@@ -1760,13 +2479,27 @@ $("#side-tabs").addEventListener("click", (e) => {
     n.classList.toggle("selected", n === b);
   updateOrderKind();
 });
-$("#order-kind").addEventListener("change", () => {
+$("#order-kind").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-kind]");
+  if (!b || b.classList.contains("selected")) return;
+  for (const n of all("#order-kind button"))
+    n.classList.toggle("selected", n === b);
   state.priceEdited = false;
   updateOrderKind();
 });
 $("#order-tif").addEventListener("change", () => {
-  $("#expiry-field").hidden = $("#order-tif").value !== "GTD";
-  $("#order-expiry").required = !$("#expiry-field").hidden;
+  $("#expiry-field").classList.toggle(
+    "slot-hidden",
+    $("#order-tif").value !== "GTD",
+  );
+  $("#order-expiry").required = !$("#expiry-field").classList.contains(
+    "slot-hidden",
+  );
+});
+$("#order-post-only").addEventListener("change", () => {
+  $("#post-only-state").textContent = $("#order-post-only").checked
+    ? "开"
+    : "关";
 });
 $("#order-price").addEventListener("input", () => {
   state.priceEdited = true;
@@ -1776,7 +2509,9 @@ $("#order-quantity").addEventListener("input", updateEstimate);
 $("#quick-sizes").addEventListener("click", (e) => {
   const b = e.target.closest("[data-size]");
   if (b) {
-    $("#order-quantity").value = b.dataset.size;
+    const current = Number($("#order-quantity").value);
+    $("#order-quantity").value = (Number.isFinite(current) ? current : 0) +
+      Number(b.dataset.size);
     updateEstimate();
   }
 });
@@ -1807,22 +2542,55 @@ $("#submit-confirm").addEventListener("click", async () => {
 $("#confirm-dialog").addEventListener("cancel", (e) => {
   if ($("#submit-confirm").disabled) e.preventDefault();
 });
-$("#refresh-account").addEventListener("click", () => {
-  void loadAccount();
-  void loadOrders();
-  void loadActivity(true);
-});
-$("#refresh-detail-account").addEventListener("click", () => {
-  void loadAccount();
-  void loadOrders();
-});
+$("#refresh-account").addEventListener("click", () =>
+  refreshing($("#refresh-account"), () =>
+    Promise.all([loadAccount(), loadOrders(), loadActivity(true)]),
+  ),
+);
+$("#refresh-deposit").addEventListener("click", () =>
+  refreshing($("#refresh-deposit"), () => loadDeposit()),
+);
+$("#refresh-detail-account").addEventListener("click", () =>
+  refreshing($("#refresh-detail-account"), () =>
+    Promise.all([loadAccount(), loadOrders(), loadActivity(true)]),
+  ),
+);
 $("#cancel-visible").addEventListener("click", () =>
   confirmCancel(state.orders),
 );
-$("#more-activity").addEventListener("click", () => loadActivity(false));
+$("#history-tabs").addEventListener("click", (e) => {
+  const button = e.target.closest("button");
+  if (!button) return;
+  for (const tab of all("#history-tabs button"))
+    tab.classList.toggle("selected", tab === button);
+  const activity = button.dataset.history === "activity";
+  $("#history-redeemable").hidden = activity;
+  $("#history-activity").hidden = !activity;
+});
+$("#activity-prev").addEventListener("click", () => {
+  state.activityPage = Math.max(0, state.activityPage - 1);
+  renderActivity();
+});
+$("#activity-next").addEventListener("click", async () => {
+  const rows = visibleActivity();
+  const pages = Math.ceil(rows.length / ACTIVITY_PAGE_SIZE);
+  if (state.activityPage < pages - 1) {
+    state.activityPage++;
+    renderActivity();
+    return;
+  }
+  if (!state.activityCursor) return;
+  $("#activity-next").disabled = true;
+  await loadActivity(false);
+  state.activityPage = Math.min(
+    state.activityPage + 1,
+    Math.ceil(visibleActivity().length / ACTIVITY_PAGE_SIZE) - 1,
+  );
+  renderActivity();
+});
 $("#refresh-trades").addEventListener("click", () => {
   state.browseTrades = false;
-  void loadTrades(true);
+  void refreshing($("#refresh-trades"), () => loadTrades(true));
 });
 $("#more-trades").addEventListener("click", () => {
   state.browseTrades = true;
@@ -1855,6 +2623,7 @@ setInterval(() => {
     void loadHistory(true);
   }
   if (state.view === "detail" || state.view === "account") void loadAccount();
+  void loadHeaderFunds();
 }, 30000);
 $("#language").value = marketLocale;
 $("#language").addEventListener("change", () => {
@@ -1885,7 +2654,16 @@ async function init() {
   }
   connectWs();
   void categories();
-  void refreshTrading();
+  void (async () => {
+    await refreshTrading();
+    if (
+      state.trading?.configured &&
+      state.trading.enabled &&
+      !state.trading.connected
+    )
+      await connectTrading(false);
+    else void loadHeaderFunds();
+  })();
   await route();
   const pending = readSaved("poly:pending-order", null);
   if (pending) {

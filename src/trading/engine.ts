@@ -5,13 +5,14 @@ import {
   OrderType,
   type SecureClient,
 } from "@polymarket/client";
+import { builderApiKey } from "@polymarket/client/node";
 import { AssetType } from "@polymarket/bindings/clob";
 import { keySigner } from "./signer.js";
 import { updateBalanceAllowance } from "@polymarket/client/actions";
 import { loadTradingConfig, requireWalletAddress } from "../core/config.js";
 import { getOrderBook } from "../core/clob.js";
 import { getMarketByConditionId, parseJsonArray } from "../core/gamma.js";
-import { checkGeo } from "../core/geoblock.js";
+import { checkGeo, classifyGeo } from "../core/geoblock.js";
 import { redactString } from "../core/redact.js";
 import { OrderJournal } from "./journal.js";
 import {
@@ -114,6 +115,14 @@ export class TradingEngine {
       const client = await this.deps.createClient({
         wallet: requireWalletAddress(config),
         signer,
+        // Builder 凭证负责 CLOB/Relayer 的应用级鉴权，不能替代账户签名。
+        apiKey: config.builder
+          ? builderApiKey({
+              key: config.builder.apiKey,
+              secret: config.builder.secret,
+              passphrase: config.builder.passphrase,
+            })
+          : undefined,
       });
       this.closedOnly = await client.fetchClosedOnlyMode();
       this.client = client;
@@ -156,6 +165,7 @@ export class TradingEngine {
       this.deps.allowance(client, { assetType: AssetType.COLLATERAL }),
       this.orders(),
     ]);
+    const regionBlocked = classifyGeo(geo) === "fully_blocked";
     const balance = Number(cash.balance) / 1e6;
     if (!Number.isFinite(balance) || balance < 0)
       throw new TradingError("账户余额返回异常，请稍后重新检查");
@@ -177,14 +187,14 @@ export class TradingEngine {
     this.closedOnly = closedOnly;
     this.readiness = {
       checkedAt: this.deps.now(),
-      regionBlocked: geo.blocked,
+      regionBlocked,
       closedOnly,
       balance,
       availableBalance,
       openOrders: orders.length,
       collateralApproved,
       canBuy:
-        !geo.blocked &&
+        !regionBlocked &&
         !closedOnly &&
         collateralApproved &&
         availableBalance > 0,
@@ -218,9 +228,9 @@ export class TradingEngine {
         }),
         this.orders(),
       ]);
-    if (geo.blocked)
+    if (classifyGeo(geo) === "fully_blocked")
       throw new TradingError(
-        "当前地区不允许交易，终端已停止提交订单",
+        "当前地区的 API 不允许交易，终端已停止提交订单",
         "region_restricted",
         403,
       );

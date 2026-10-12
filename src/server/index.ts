@@ -26,6 +26,7 @@ import {
   listTrades,
   valuableRedeemable,
 } from "../core/account.js";
+import { BridgeError, getDepositOverview } from "../core/bridge.js";
 import {
   getCategories,
   getCategoryTags,
@@ -319,6 +320,8 @@ export class Server {
           "/": ["index.html", "text/html"],
           "/app.js": ["app.js", "text/javascript"],
           "/style.css": ["style.css", "text/css"],
+          "/deposit-bnb.png": ["deposit-bnb.png", "image/png"],
+          "/favicon.svg": ["favicon.svg", "image/svg+xml"],
         };
         const target = names[p];
         if (!target) {
@@ -395,6 +398,9 @@ export class Server {
         const cursor = q.get("cursor") ?? undefined;
         if (cursor && cursor.length > 4000)
           throw new TradingError("分页游标无效");
+        const deadline = q.get("endBefore") ?? "";
+        if (deadline && !/^\d{4}-\d{2}-\d{2}$/.test(deadline))
+          throw new TradingError("到期日无效");
         json(
           res,
           200,
@@ -406,6 +412,7 @@ export class Server {
             cursor,
             limit: Math.max(1, integer(q.get("limit"), 24, 50)),
             recurrence,
+            ...(deadline ? { endDateMax: deadline + "T00:00:00Z" } : {}),
           }),
         );
         return;
@@ -464,6 +471,16 @@ export class Server {
         return;
       }
       const wallet = loadReadonlyConfig().walletAddress;
+      if (p === "/api/deposit") {
+        if (wallet === undefined)
+          throw new TradingError(
+            "尚未设置看盘钱包地址，无法申请入金地址",
+            "missing_wallet",
+            400,
+          );
+        json(res, 200, await getDepositOverview(wallet));
+        return;
+      }
       if (p === "/api/positions") {
         const raw = wallet
           ? await fetchAllPositions({ user: wallet, includeRedeemable: true })
@@ -475,6 +492,20 @@ export class Server {
           redeemable,
           valuable: valuableRedeemable(redeemable),
         });
+        return;
+      }
+      if (p === "/api/transfers") {
+        json(
+          res,
+          200,
+          wallet
+            ? await listActivity({
+                user: wallet,
+                limit: 100,
+                type: ["DEPOSIT", "WITHDRAWAL"],
+              })
+            : { data: [], hasMore: false },
+        );
         return;
       }
       if (p === "/api/activity") {
@@ -510,7 +541,12 @@ export class Server {
       }
       json(res, 404, { error: "接口不存在" });
     } catch (error) {
-      const status = error instanceof TradingError ? error.status : 502;
+      const status =
+        error instanceof TradingError
+          ? error.status
+          : error instanceof BridgeError
+            ? 502
+            : 502;
       json(res, status, {
         error: redactString(
           error instanceof Error ? error.message : "请求失败",

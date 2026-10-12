@@ -106,6 +106,7 @@ export function discoveryQuery(input: {
   cursor?: string;
   limit: number;
   recurrence?: string;
+  endDateMax?: string;
 }) {
   const isNew = input.category === "new";
   const allowed = [
@@ -133,6 +134,7 @@ export function discoveryQuery(input: {
     (!["new", "all"].includes(input.category) ? input.category : "");
   if (tag) q.set("tag_slug", tag);
   if (input.cursor) q.set("after_cursor", input.cursor);
+  if (input.endDateMax) q.set("end_date_max", input.endDateMax);
   if (isNew) {
     if (!input.recurrence || input.recurrence === "none")
       q.append("exclude_tag_id", "101757");

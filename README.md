@@ -43,7 +43,9 @@ npm run web -- --port 3000
 4. 点击右上角账户设置 → 检查并连接。展示 API 认证、pUSD 余额、扣除当前 signer 挂单后的可用余额、买入授权、挂单数、地区及只平仓限制。检查不会构单或提交订单。每笔订单仍须预览并明确确认。
 5. 也可运行 npm run trading:check 进行相同的账户检查，不启动用户流、不下单。
 
-使用已授权的 Session Key 不需要再次申请或配置 Builder 管理凭证。邮箱或钱包地址本身不能用于签单。Deposit Wallet 的 Session Key 初次注册需要 owner 签名和已获准的 Builder 权限；本项目不包含注册、部署、充值、赎回或链上授权流程。不要把私钥发到聊天中，也不要把交易密钥放进主进程的 .env。配置文件已被 Git 忽略。
+使用已授权的 Session Key 不需要再次申请或配置 Builder 管理凭证。邮箱或钱包地址本身不能用于签单。Deposit Wallet 的 Session Key 初次注册需要 owner 签名和已获准的 Builder 权限；本项目不包含注册、部署、赎回或链上授权流程。不要把私钥发到聊天中，也不要把交易密钥放进主进程的 .env。配置文件已被 Git 忽略。
+
+充值不走官网页面。官网充值在日本 IP 下会被地区提示拦住；导航里的「钱包」页调用公开的 Bridge 接口，用 .env 里的钱包地址申请收款地址并查询到账。页面只展示 BNB Smart Chain 的 USDT 和 USDC。它不签名、不广播交易，转账仍由你自己的钱包完成。只转该链支持的币，且不要低于接口返回的最低金额；转错币种或地址类型可能无法找回。命令行等价入口是 `npm run deposit`。
 
 订单支持：
 
@@ -70,7 +72,7 @@ npm run selftest
 
 前两项离线验证。selftest 调用公开 API，仅检查行情与只读账户端点。具体验证记录见 [docs/testing.md](docs/testing.md)。
 
-CLI 保留原有 commands：check-env、geo、markets、search、event、book、price、history、positions、activity、trades。通过 npm run <command> -- --help 查看参数。
+CLI 保留原有 commands：check-env、geo、markets、search、event、book、price、history、positions、activity、trades、deposit。通过 npm run <command> -- --help 查看参数。
 
 ## 代码位置
 

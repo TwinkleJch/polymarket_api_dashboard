@@ -62,6 +62,14 @@ test("最新使用上线时间与官网排除标签，游标和周期互不混�
   });
   assert.equal(category.get("tag_slug"), "politics");
   assert.equal(category.get("order"), "volume24hr");
+  const deadline = discoveryQuery({
+    locale: "zh",
+    category: "all",
+    limit: 24,
+    endDateMax: "2026-11-01T00:00:00Z",
+  });
+  assert.equal(deadline.get("end_date_max"), "2026-11-01T00:00:00Z");
+  assert.equal(category.get("end_date_max"), null);
 });
 test("中文搜索使用官网检索，建议接口不会伪造下一页", async () => {
   const old = getGlobalDispatcher(),
