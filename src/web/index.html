@@ -393,6 +393,7 @@
             <h1>文档</h1>
           </div>
           <a
+            id="doc-source"
             href="https://docs.polymarket.com/trading/fees"
             target="_blank"
             rel="noopener noreferrer"
@@ -592,6 +593,41 @@
           </div>
           <p class="inline-note">
             Relayer API Key 只用于免 gas 的链上操作，不能当作订单签名。邮箱、密码、登录 Cookie 也不能下单。
+          </p>
+        </section>
+        <section class="data-section">
+          <h2>怎么拿到</h2>
+          <p>Session Key 在本机生成，再由钱包所有者授权。邮箱登录拿不到所有者私钥，所以只能走这条路。</p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>步骤</th>
+                  <th>做什么</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>1</td>
+                  <td>确认账户是 Deposit Wallet。旧的 Safe、Proxy 钱包还不支持</td>
+                </tr>
+                <tr>
+                  <td>2</td>
+                  <td>在官网 Settings → Builders 创建 Builder API Key，再写信到 builder@polymarket.com 申请 Session Key 管理权限。目前是 Beta，需要批准</td>
+                </tr>
+                <tr>
+                  <td>3</td>
+                  <td>本机生成一把新的 EOA 私钥，由钱包所有者签名，调用 authorizeSessionKey() 授权。普通预测市场只需要 CLOB 权限</td>
+                </tr>
+                <tr>
+                  <td>4</td>
+                  <td>把这把私钥写入 .env.trading，终端用它签单</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="inline-note">
+            有效期固定 180 天，更短的期限会被拒绝，提前停用只能撤销。邮件和页面里都不要发送 Secret、Passphrase 或私钥。
           </p>
         </section>
         <section class="data-section">

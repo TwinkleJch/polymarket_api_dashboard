@@ -2567,6 +2567,15 @@ $("#history-tabs").addEventListener("click", (e) => {
   $("#history-redeemable").hidden = activity;
   $("#history-activity").hidden = !activity;
 });
+const DOC_SOURCES = {
+  fees: "https://docs.polymarket.com/trading/fees",
+  keys: "https://docs.polymarket.com/trading/session-keys",
+  wallet: "https://docs.polymarket.com/trading/bridge/deposit",
+  market: "https://docs.polymarket.com/trading/place-orders",
+  limit: "https://docs.polymarket.com/trading/place-orders",
+  records: "https://docs.polymarket.com/trading/wallet-activity",
+  twap: "https://docs.polymarket.com/market-data/chainlink-twap",
+};
 $("#doc-tabs").addEventListener("click", (e) => {
   const button = e.target.closest("button");
   if (!button) return;
@@ -2574,6 +2583,7 @@ $("#doc-tabs").addEventListener("click", (e) => {
     tab.classList.toggle("selected", tab === button);
   for (const panel of all(".doc-panel"))
     panel.hidden = panel.dataset.docPanel !== button.dataset.doc;
+  $("#doc-source").href = DOC_SOURCES[button.dataset.doc];
 });
 $("#activity-prev").addEventListener("click", () => {
   state.activityPage = Math.max(0, state.activityPage - 1);
