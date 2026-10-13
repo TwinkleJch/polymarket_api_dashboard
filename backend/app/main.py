@@ -1,6 +1,7 @@
 """本机交易终端。只监听 loopback，页面和接口走同一来源。"""
 
 import secrets
+import time
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
@@ -9,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import discovery, trading
 from .config import get_settings
-from .normalize import activity, page, position, trade
+from .normalize import activity, book as normalize_book, history as normalize_history, page, position, trade
 from .stream import MarketStream
 from .upstream import close, get_json, post_json
 
@@ -127,18 +128,20 @@ async def market(request: Request) -> dict:
 @app.get("/api/book")
 async def book(tokenId: str) -> dict:
     settings = get_settings()
-    return await get_json(f"{settings.clob_url}/book", {"token_id": tokenId})
+    raw = await get_json(f"{settings.clob_url}/book", {"token_id": tokenId})
+    return normalize_book(raw)
 
 
 @app.get("/api/history")
-async def history(tokenId: str, interval: str = "1d") -> dict:
+async def history(tokenId: str, interval: str = "1d") -> list:
     if interval not in {"1h", "6h", "1d", "1w", "1m", "max"}:
         raise HTTPException(400, "历史区间无效")
     settings = get_settings()
-    return await get_json(
+    raw = await get_json(
         f"{settings.clob_url}/prices-history",
         {"market": tokenId, "interval": interval},
     )
+    return normalize_history(raw)
 
 
 @app.get("/api/positions")
@@ -194,11 +197,15 @@ async def deposit() -> dict:
     wallet = settings.polymarket_wallet_address
     if not wallet:
         raise HTTPException(400, "尚未设置看盘钱包地址，无法申请入金地址")
-    assets, addresses, transactions = await _gather(
+    assets, addresses = await _gather(
         get_json(f"{settings.bridge_url}/supported-assets"),
         post_json(f"{settings.bridge_url}/deposit", {"address": wallet}),
-        get_json(f"{settings.bridge_url}/status/{wallet}"),
     )
+    # 到账查询失败不连累收款地址和支持的资产。上游 /status 会直接返回空的 500。
+    try:
+        transactions = await get_json(f"{settings.bridge_url}/status/{wallet}")
+    except Exception:
+        transactions = {}
     return {
         "assets": assets.get("supportedAssets") or assets,
         "addresses": addresses.get("address") or addresses,
@@ -285,7 +292,10 @@ def _broadcast_market(event: dict) -> None:
 
     token_id = event.get("tokenId")
     if event.get("kind") == "book" and token_id in stream.books:
-        payload = {"type": "book", "tokenId": token_id, "data": stream.books[token_id]}
+        data = normalize_book(stream.books[token_id])
+        data["source"] = "stream"
+        data["updatedAt"] = int(time.time() * 1000)
+        payload = {"type": "book", "tokenId": token_id, "data": data}
     else:
         payload = {"type": "connection", "connected": stream.connected}
     for socket, tokens in list(sockets.items()):

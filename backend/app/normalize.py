@@ -66,6 +66,56 @@ def activity(raw: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _level(raw: dict[str, Any]) -> dict[str, float]:
+    return {"price": num(raw, "price"), "size": num(raw, "size")}
+
+
+def book(raw: dict[str, Any]) -> dict[str, Any]:
+    """订单簿转成前端用的 camelCase，价格和数量转成数字。
+
+    上游给的是下划线字段和字符串数字，前端按数字做加减和排序。
+    """
+    bids = [_level(row) for row in raw.get("bids") or [] if isinstance(row, dict)]
+    asks = [_level(row) for row in raw.get("asks") or [] if isinstance(row, dict)]
+    bids.sort(key=lambda row: row["price"], reverse=True)
+    asks.sort(key=lambda row: row["price"])
+    best_bid = bids[0]["price"] if bids else None
+    best_ask = asks[0]["price"] if asks else None
+    spread = best_ask - best_bid if best_bid is not None and best_ask is not None else None
+    mid = (best_bid + best_ask) / 2 if spread is not None else None
+    return {
+        "bids": bids,
+        "asks": asks,
+        "bestBid": best_bid,
+        "bestAsk": best_ask,
+        "spread": spread,
+        "mid": mid,
+        "lastTradePrice": num(raw, "last_trade_price", "lastTradePrice") or None,
+        "minOrderSize": num(raw, "min_order_size", "minOrderSize"),
+        "tickSize": num(raw, "tick_size", "tickSize"),
+        "negRisk": raw.get("neg_risk") is True or raw.get("negRisk") is True,
+        "timestamp": pick(raw, "timestamp"),
+    }
+
+
+def history(raw: Any) -> list[dict[str, float]]:
+    """价格历史摊成 [{price, timestamp}]。上游是 {history:[{t, p}]}。"""
+    rows = raw.get("history") if isinstance(raw, dict) else raw
+    if not isinstance(rows, list):
+        return []
+    points = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        points.append(
+            {
+                "price": num(row, "p", "price"),
+                "timestamp": num(row, "t", "timestamp"),
+            }
+        )
+    return points
+
+
 def trade(raw: dict[str, Any]) -> dict[str, Any]:
     return {
         "wallet": pick(raw, "proxy_wallet", "proxyWallet") or "",

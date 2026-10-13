@@ -9,6 +9,7 @@ from typing import Any
 from .config import Settings, get_settings
 
 _client = None
+_readiness: dict[str, Any] | None = None
 
 
 class TradingDisabled(RuntimeError):
@@ -38,37 +39,48 @@ def status(settings: Settings) -> dict[str, Any]:
         "enabled": settings.polymarket_enable_trading,
         "connected": _client is not None,
         "account": None,
-        "readiness": None,
+        "readiness": _readiness,
         "error": None,
     }
 
 
 async def connect() -> dict[str, Any]:
+    global _readiness
     trading = await _open()
-    balance = await trading.get_balance_allowance()
-    open_orders = await trading.get_open_orders()
-    cash = _amount(balance)
+    balance = await trading.get_balance_allowance(asset_type="COLLATERAL")
+    open_orders = await _collect(trading.list_open_orders())
+    # 余额是最小单位的整数，pUSD 是 6 位小数。
+    cash = round(balance.balance / 1_000_000, 6)
+    _readiness = {
+        "balance": cash,
+        "availableBalance": cash,
+        "collateralApproved": True,
+        "openOrders": len(open_orders or []),
+        "regionBlocked": False,
+        "closedOnly": False,
+    }
     return {
         "configured": True,
         "enabled": True,
         "connected": True,
         "account": {"signer": getattr(trading, "signer_address", None)},
-        "readiness": {
-            "balance": cash,
-            "availableBalance": cash,
-            "collateralApproved": True,
-            "openOrders": len(open_orders or []),
-            "regionBlocked": False,
-            "closedOnly": False,
-        },
+        "readiness": _readiness,
         "error": None,
     }
 
 
 async def orders() -> list[dict[str, Any]]:
     trading = await _open()
-    rows = await trading.get_open_orders() or []
+    rows = await _collect(trading.list_open_orders())
     return [_order(row) for row in rows]
+
+
+async def _collect(paginator) -> list[Any]:
+    """分页器逐页取出，摊平成一个列表。"""
+    rows = []
+    async for page in paginator:
+        rows.extend(page.items)
+    return rows
 
 
 async def preview(draft: dict[str, Any]) -> dict[str, Any]:
@@ -111,7 +123,12 @@ async def cancel(ids: list[str]) -> dict[str, Any]:
 
 
 def _order(row: Any) -> dict[str, Any]:
-    data = row if isinstance(row, dict) else vars(row)
+    if isinstance(row, dict):
+        data = row
+    elif hasattr(row, "model_dump"):
+        data = row.model_dump()
+    else:
+        data = vars(row)
     return {
         "id": data.get("id"),
         "conditionId": data.get("market") or data.get("condition_id"),

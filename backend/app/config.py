@@ -12,7 +12,11 @@ PRIVATE_KEY = re.compile(r"^0x[0-9a-fA-F]{64}$")
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=("../.env", "../.env.trading"),
+        # 这是只运行的旧版本，配置文件留在重写那份里，不复制密钥。
+        env_file=(
+            "../../polymarket-tool/.env",
+            "../../polymarket-tool/.env.trading",
+        ),
         extra="ignore",
     )
 

@@ -959,6 +959,53 @@ td:first-child {
 td a {
   color: var(--text);
 }
+/* 持仓表列名和值一律左对齐，共用同一条左边线。 */
+.positions {
+  width: 100%;
+}
+.positions th,
+.positions td {
+  text-align: left;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.positions th:first-child,
+.positions td:first-child {
+  width: 100%;
+  max-width: none;
+  white-space: normal;
+}
+.position-market {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.position-market a {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 手续费和盈亏在点号处分成两段：金额靠右、百分比靠左。
+   点号因此固定在列的正中，列名对准它；$ 和 % 各自贴着段的外沿对齐。 */
+.positions th.rate,
+.positions td.rate {
+  text-align: center;
+}
+.positions td.rate {
+  width: 150px;
+}
+.amount-rate {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: baseline;
+}
+.amount-rate-money {
+  text-align: right;
+  padding-right: 4px;
+}
+.amount-rate-pct {
+  text-align: left;
+}
 td button {
   font-size: 11px;
   padding: 4px 9px;
@@ -1069,56 +1116,109 @@ td button {
   gap: 12px;
 }
 .position-card {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 24px;
+  display: grid;
+  /* 标题占满剩余空间，后面三组数字用固定列宽，卡片之间才能纵向对齐。 */
+  grid-template-columns: minmax(0, 1fr) 300px 360px 132px;
+  align-items: center;
+  column-gap: 22px;
   border: 1px solid var(--border);
   border-radius: 16px;
   background: var(--panel);
   padding: 14px 16px;
 }
 .position-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
 }
-.position-outcome {
-  margin-top: 4px;
-  color: var(--muted);
-  font-size: 13px;
+.position-main a {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.position-fixed,
-.position-live {
+.position-side {
+  flex: none;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.position-side.up {
+  background: color-mix(in srgb, var(--positive) 14%, transparent);
+}
+.position-side.down {
+  background: color-mix(in srgb, var(--negative) 14%, transparent);
+}
+.position-facts,
+.position-compare,
+.position-pnl {
+  border-left: 1px solid var(--border);
+  padding-left: 22px;
+}
+.position-facts,
+.position-compare {
   display: flex;
-  gap: 28px;
   margin: 0;
 }
-.position-fixed {
-  margin-top: 12px;
-}
-.position-live {
+.position-facts {
   flex: none;
-  text-align: right;
+  gap: 16px;
+}
+.position-facts > div:nth-child(1) {
+  width: 72px;
+}
+.position-facts > div:nth-child(2) {
+  width: 108px;
+}
+.position-facts > div:nth-child(3) {
+  width: 76px;
+}
+.position-compare {
+  flex: none;
+  gap: 16px;
+}
+.position-pair {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.position-pair > div {
+  width: 74px;
+}
+.position-pair > div:last-child strong {
+  border-radius: 6px;
+  padding: 1px 6px;
+}
+.position-pair.up > div:last-child strong {
+  background: color-mix(in srgb, var(--positive) 14%, transparent);
+  color: var(--positive);
+}
+.position-pair.down > div:last-child strong {
+  background: color-mix(in srgb, var(--negative) 14%, transparent);
+  color: var(--negative);
 }
 .position-pnl {
   white-space: nowrap;
+  text-align: left;
 }
-.position-pnl strong {
-  font-size: 18px;
+.position-pnl.up strong {
+  color: var(--positive);
 }
-.position-pnl em {
-  display: block;
-  margin-top: 2px;
-  font-style: normal;
-  font-size: 12px;
+.position-pnl.down strong {
+  color: var(--negative);
 }
-.position-fixed div span,
-.position-live div span {
+.position-facts div span,
+.position-pair div span,
+.position-pnl > span {
   display: block;
   color: var(--muted);
   font-size: 12px;
 }
-.position-fixed div strong,
-.position-live div strong {
+.position-facts div strong,
+.position-pair div strong {
   display: block;
   margin-top: 3px;
   font-weight: 560;
@@ -1394,10 +1494,17 @@ code {
     padding: 7px;
   }
   .position-card {
-    flex-direction: column;
-    gap: 14px;
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 14px;
   }
-  .position-live {
+  .position-facts,
+  .position-compare,
+  .position-pnl {
+    border-left: none;
+    padding-left: 0;
+  }
+  .position-pnl {
+    margin-left: 0;
     text-align: left;
   }
   .categories {

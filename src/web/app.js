@@ -189,6 +189,12 @@ function cell(value, cls = "") {
 const savedFavorites = readSaved("poly:favorites", []);
 const browse = readSaved("poly:browse:v2", {});
 const marketLocale = readSaved("poly:locale", "zh") === "en" ? "en" : "zh";
+function sideClass(value) {
+  const key = String(value).toLowerCase();
+  if (key === "yes" || key === "up" || key === "over") return "up";
+  if (key === "no" || key === "down" || key === "under") return "down";
+  return "";
+}
 function outcomeLabel(value) {
   return marketLocale === "zh"
     ? ({
@@ -928,7 +934,8 @@ async function loadSnapshot(token) {
     if (!state.book || (state.lastBookReceived ?? 0) <= requestedAt)
       state.book = {
         ...book,
-        mid: book.midpoint,
+        // 中间价由后端按最优买卖价算好放在 mid。上游不给 midpoint，
+        // 再赋一次会把算好的值覆盖成空，大号价格就退回到一笔旧成交。
         updatedAt: Date.now(),
         source: "snapshot",
       };
@@ -1526,6 +1533,7 @@ async function connectTrading(interactive = true) {
     void loadAccount();
     void loadActivity(true);
     void loadHeaderFunds();
+    if (state.view === "wallet") void loadDeposit();
   } catch (error) {
     await refreshTrading();
     state.trading.error = error.message;
@@ -1715,62 +1723,63 @@ function feeText(schedule) {
   const who = schedule?.takerOnly === false ? "挂单与吃单均收费" : "仅吃单收费";
   return "费率 " + Number((rate * 100).toFixed(2)) + "% · " + who;
 }
-function feeRate(position) {
+function feePercent(position) {
   const cost = Number(position.initialValue);
-  if (!Number.isFinite(cost) || cost <= 0) return "—";
-  return Number(((Number(position.entryFees) / cost) * 100).toFixed(2)) + "%";
+  if (!Number.isFinite(cost) || cost <= 0) return null;
+  return Number(((Number(position.entryFees) / cost) * 100).toFixed(2));
 }
-function positionCard(p) {
+// 只在点号处分成左右两段。金额靠右、百分比靠左，点号夹在中间，
+// $ 落在金额段的最左边，% 落在百分比段的最右边。百分比缺失时只留金额。
+function amountRate(amount, percent) {
+  return el(
+    "span",
+    { class: "amount-rate" },
+    el("span", { class: "amount-rate-money", text: money(amount) }),
+    percent === null
+      ? null
+      : el("span", {
+          class: "amount-rate-pct",
+          text: "· " + percent + "%",
+        }),
+  );
+}
+function positionRow(p) {
   const pnl = Number(p.totalPnl);
   const cost = Number(p.initialValue);
-  // 结算为 1 时相对现价还能多拿的部分；现价高于 1 时没有可赢利空间。
-  const toWin = Math.max(0, Number(p.size) * (1 - Number(p.currentPrice)));
-  const metric = (label, value) =>
-    el(
-      "div",
-      {},
-      el("span", { text: label }),
-      el("strong", { class: "num", text: value }),
-    );
+  const avg = Number(p.avgPrice);
+  const current = Number(p.currentPrice);
+  const value = Number(p.currentValue);
+  // 结算为 1 时相对买入成本的利润：数量 × (1 − 买入均价)。均价按 0 到 1，
+  // 页面上的 100 就是 1 美元。均价不低于 1 时没有可赢利空间。
+  const toWin = Math.max(0, Number(p.size) * (1 - avg));
+  const pnlPercent =
+    cost > 0 ? Number(((pnl / cost) * 100).toFixed(2)) : null;
+  // 现价对买入价、市值对成本，高的标盈利色，低的标亏损色。
+  const tone = (amount, better) =>
+    el("td", { class: better ? "up" : "down" }, amount);
   return el(
-    "article",
-    { class: "position-card" },
+    "tr",
+    {},
     el(
-      "div",
-      { class: "position-main" },
-      positionLink(p),
-      el("div", {
-        class: "position-outcome",
-        text:
-          outcomeLabel(p.outcome) +
-          " " +
-          cents(p.avgPrice) +
-          " · " +
-          number(p.size) +
-          " 份额",
+      "td",
+      { class: "position-market" },
+      el("span", {
+        class: "position-side " + sideClass(p.outcome),
+        text: outcomeLabel(p.outcome),
       }),
-      el(
-        "dl",
-        { class: "position-fixed" },
-        metric("成本", money(cost)),
-        metric("手续费", money(p.entryFees) + " · " + feeRate(p)),
-      ),
+      positionLink(p),
     ),
+    el("td", {}, number(p.size)),
+    el("td", { class: "rate" }, amountRate(p.entryFees, feePercent(p))),
+    el("td", {}, money(toWin)),
+    el("td", {}, cents(avg)),
+    tone(cents(current), current >= avg),
+    el("td", {}, money(cost)),
+    tone(money(value), value >= cost),
     el(
-      "dl",
-      { class: "position-live" },
-      metric("当前价", cents(p.currentPrice)),
-      metric("市值", money(p.currentValue)),
-      metric("可赢利", money(toWin)),
-      el(
-        "div",
-        { class: "position-pnl " + (pnl >= 0 ? "up" : "down") },
-        el("span", { text: "盈亏" }),
-        el("strong", { class: "num", text: money(pnl) }),
-        el("em", {
-          text: cost > 0 ? Number(((pnl / cost) * 100).toFixed(2)) + "%" : "—",
-        }),
-      ),
+      "td",
+      { class: "rate " + (pnl >= 0 ? "up" : "down") },
+      amountRate(pnl, pnlPercent),
     ),
   );
 }
@@ -1783,12 +1792,43 @@ function renderPositions(node, positions) {
     empty(node, "这里暂无持仓");
     return;
   }
+  // 不走通用表格：那里数字列右对齐、表头左对齐，列名和值对不齐。
+  // 持仓表全部左对齐，列名和值共用同一条左边线。
+  // rate 列的列名居中，对准下面金额和百分比之间的点号。
+  const headers = [
+    ["市场", ""],
+    ["数量", ""],
+    ["手续费", "rate"],
+    ["可赢利", ""],
+    ["买入均价", ""],
+    ["当前价", ""],
+    ["成本", ""],
+    ["市值", ""],
+    ["盈亏", "rate"],
+  ];
   set(
     node,
     el(
       "div",
-      { class: "position-list" },
-      positions.map((p) => positionCard(p)),
+      { class: "table-wrap" },
+      el(
+        "table",
+        { class: "positions" },
+        el(
+          "thead",
+          {},
+          el(
+            "tr",
+            {},
+            headers.map(([header, cls]) => el("th", { class: cls, text: header })),
+          ),
+        ),
+        el(
+          "tbody",
+          {},
+          positions.map((p) => positionRow(p)),
+        ),
+      ),
     ),
   );
 }
@@ -2097,7 +2137,7 @@ async function loadDeposit() {
       0,
     );
     const reserved =
-      readiness === undefined
+      readiness == null
         ? null
         : Math.max(0, readiness.balance - readiness.availableBalance);
     const metrics = [
@@ -2674,11 +2714,9 @@ async function init() {
   void categories();
   void (async () => {
     await refreshTrading();
-    if (
-      state.trading?.configured &&
-      state.trading.enabled &&
-      !state.trading.connected
-    )
+    // 余额只在 connect 里返回。服务端记着已连接时也要读一次，
+    // 否则刷新后 readiness 是空的，钱包一直显示未连接。
+    if (state.trading?.configured && state.trading.enabled)
       await connectTrading(false);
     else void loadHeaderFunds();
   })();
