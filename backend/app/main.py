@@ -8,7 +8,7 @@ from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconn
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import discovery, trading
+from . import comments, discovery, trading
 from .config import get_settings
 from .normalize import activity, book as normalize_book, history as normalize_history, page, position, trade
 from .stream import MarketStream
@@ -123,6 +123,15 @@ async def market(request: Request) -> dict:
         f"{settings.gamma_url}/markets",
         {"condition_ids": condition, "locale": locale_of(request)},
     )
+
+
+@app.get("/api/comments")
+async def event_comments(request: Request) -> dict:
+    """事件评论。中文界面附译文，英文界面只回原文。"""
+    event_id = request.query_params.get("event") or ""
+    if not comments.COMMENT_ID.fullmatch(event_id):
+        raise HTTPException(400, "事件标识无效")
+    return await comments.fetch(event_id, locale_of(request))
 
 
 @app.get("/api/book")

@@ -765,6 +765,7 @@ async function openEvent(slug, marketId, tokenId) {
     updateFavoriteButton();
     $("#outcome-filter").value = "";
     renderOutcomes();
+    void loadComments(event, generation);
     if (!market) {
       empty($("#chart"), "这个事件暂无市场");
       return;
@@ -1912,6 +1913,71 @@ function renderOrders(node, orders) {
       ),
     ),
   );
+}
+async function loadComments(event, generation) {
+  const node = $("#comments");
+  if (!node) return;
+  // 同一事件重复打开时不重新拉取，译文缓存在服务端。
+  if (state.commentsEvent === event.id && state.comments) {
+    renderComments();
+    return;
+  }
+  state.comments = null;
+  state.commentsEvent = event.id;
+  busy(node);
+  $("#comments-count").textContent = "";
+  try {
+    const result = await api("/api/comments?event=" + encodeURIComponent(event.id));
+    if (generation !== state.detailGeneration) return;
+    state.comments = result.comments ?? [];
+    state.commentsTranslated = result.translated === true;
+    renderComments();
+  } catch (error) {
+    if (generation === state.detailGeneration)
+      showError(node, error);
+  }
+}
+function commentNode(comment, reply) {
+  // 译文与原文相同说明本来就是中文或无需翻译，不再下面重复一行。
+  const translated =
+    state.commentsTranslated &&
+    comment.translation &&
+    comment.translation !== comment.body;
+  return el(
+    "article",
+    { class: "comment" + (reply ? " reply" : "") },
+    el(
+      "div",
+      { class: "comment-meta" },
+      el("span", { class: "comment-author", text: comment.author || "匿名" }),
+      el("span", { text: date(comment.createdAt) }),
+      comment.reactions
+        ? el("span", { text: "♥ " + number(comment.reactions, 0) })
+        : null,
+    ),
+    el("p", {
+      class: "comment-text",
+      text: translated ? comment.translation : comment.body,
+    }),
+    translated
+      ? el("p", { class: "comment-original", text: comment.body })
+      : null,
+    (comment.replies ?? []).map((item) => commentNode(item, true)),
+  );
+}
+function renderComments() {
+  const node = $("#comments");
+  const rows = state.comments ?? [];
+  const count = rows.reduce(
+    (sum, row) => sum + 1 + (row.replies?.length ?? 0),
+    0,
+  );
+  $("#comments-count").textContent = count ? count + " 条" : "";
+  if (!rows.length) {
+    empty(node, "这个事件还没有评论");
+    return;
+  }
+  set(node, rows.map((row) => commentNode(row, false)));
 }
 function renderDetailAccount() {
   if (state.view !== "detail") return;
