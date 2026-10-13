@@ -19,7 +19,10 @@ def client() -> httpx.AsyncClient:
         _client = httpx.AsyncClient(
             timeout=httpx.Timeout(30.0),
             proxy=proxy,
-            headers={"User-Agent": "polymarket-tool/0.2", "Accept": "application/json"},
+            headers={
+                "User-Agent": "Mozilla/5.0",
+                "Accept": "application/json",
+            },
             follow_redirects=True,
         )
     return _client

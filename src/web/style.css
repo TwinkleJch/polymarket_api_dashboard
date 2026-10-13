@@ -919,6 +919,43 @@ details summary {
 .ticket-pane .inline-note {
   margin: 0;
 }
+.comment {
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+}
+.comment:first-child {
+  border-top: none;
+}
+.comment.reply {
+  margin-left: 28px;
+  padding-left: 12px;
+  border-top: none;
+  border-left: 2px solid var(--border);
+}
+.comment-meta {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  color: var(--muted);
+  font-size: 12px;
+}
+.comment-author {
+  color: var(--text);
+  font-weight: 600;
+}
+.comment-text {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.comment-original {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .workspace-account,
 .data-section {
   background: var(--panel);
