@@ -287,9 +287,9 @@ async function api(url, options = {}) {
       ...options.headers,
     },
   });
-  const data = await response.json();
+  const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    const error = new Error(data.error ?? "请求失败");
+    const error = new Error(data.error ?? data.detail ?? "请求失败");
     error.code = data.code;
     throw error;
   }

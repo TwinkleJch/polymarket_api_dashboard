@@ -248,8 +248,10 @@ async def trading_action(method: str, request: Request) -> dict:
         if method == "cancel":
             return await trading.cancel(body.get("ids") or [])
         return {"ok": True}
+    except trading.OrderRejected as error:
+        return JSONResponse({"error": str(error)}, status_code=400)
     except trading.TradingDisabled as error:
-        raise HTTPException(409, str(error)) from error
+        return JSONResponse({"error": str(error)}, status_code=409)
 
 
 @app.websocket("/ws/market")
