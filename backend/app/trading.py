@@ -4,16 +4,27 @@
 Deposit Wallet 会走签名类型 3，不在这里手写。
 """
 
+import json
+import time
+import uuid
 from typing import Any
 
 from .config import Settings, get_settings
+from .normalize import book as normalize_book
+from .upstream import get_json
 
 _client = None
 _readiness: dict[str, Any] | None = None
+_previews: dict[str, dict[str, Any]] = {}
+PREVIEW_SECONDS = 30
 
 
 class TradingDisabled(RuntimeError):
     pass
+
+
+class OrderRejected(ValueError):
+    """预览阶段拒绝的订单。消息直接展示给用户。"""
 
 
 async def _open():
@@ -83,27 +94,272 @@ async def _collect(paginator) -> list[Any]:
     return rows
 
 
-async def preview(draft: dict[str, Any]) -> dict[str, Any]:
-    price = float(draft["price"])
-    quantity = float(draft["quantity"])
+def parse_draft(value: Any) -> dict[str, Any]:
+    """校验浏览器传来的下单参数，金额和价格都以数字返回。"""
+    if not isinstance(value, dict):
+        raise OrderRejected("订单参数不能为空")
+    token_id = value.get("tokenId")
+    if not isinstance(token_id, str) or not token_id.isdigit() or len(token_id) > 78:
+        raise OrderRejected("结果 token 无效")
+    condition_id = value.get("conditionId")
+    if (
+        not isinstance(condition_id, str)
+        or len(condition_id) != 66
+        or not condition_id.startswith("0x")
+    ):
+        raise OrderRejected("市场标识无效")
+    side = value.get("side")
+    if side not in ("BUY", "SELL"):
+        raise OrderRejected("请选择买入或卖出")
+    kind = value.get("kind")
+    if kind not in ("limit", "market"):
+        raise OrderRejected("订单类型无效")
+    price = _decimal(value.get("price"))
+    quantity = _decimal(value.get("quantity"))
+    if price is None or not 0 < price < 1:
+        raise OrderRejected("价格必须大于 0 且小于 1")
+    if quantity is None or not 0 < quantity <= 1_000_000:
+        raise OrderRejected("金额或股数必须在 0 到 1,000,000 之间")
+    if abs(quantity * 1e6 - round(quantity * 1e6)) > 1e-5:
+        raise OrderRejected("金额或股数最多支持 6 位小数")
+    budget = kind == "market" and side == "BUY"
+    if not budget and abs(quantity * 100 - round(quantity * 100)) > 1e-7:
+        raise OrderRejected("股数最多支持 2 位小数")
+    time_in_force = value.get("timeInForce")
+    allowed = ("GTC", "GTD") if kind == "limit" else ("FAK", "FOK")
+    if time_in_force not in allowed:
+        raise OrderRejected("订单有效期与类型不匹配")
+    post_only = value.get("postOnly") is True
+    if kind == "market" and post_only:
+        raise OrderRejected("市价单不能选择只挂单")
+    expiration = None
+    if time_in_force == "GTD":
+        expiration = _decimal(value.get("expiration"))
+        if expiration is None or expiration < time.time() + 180:
+            raise OrderRejected("到期时间至少需要在 3 分钟之后")
+        expiration = int(expiration)
     return {
-        "draft": draft,
-        "estimate": {
-            "notional": round(price * quantity, 4),
-            "price": price,
-            "quantity": quantity,
-        },
+        "tokenId": token_id,
+        "conditionId": condition_id,
+        "side": side,
+        "kind": kind,
+        "price": price,
+        "quantity": quantity,
+        "timeInForce": time_in_force,
+        "postOnly": post_only,
+        "expiration": expiration,
     }
 
 
-async def confirm(draft: dict[str, Any]) -> dict[str, Any]:
+def _decimal(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if value != value or value in (float("inf"), float("-inf")):
+        return None
+    return float(value)
+
+
+def check_book(draft: dict[str, Any], book: dict[str, Any]) -> None:
+    """按交易所返回的最小变动和最小数量校验，浏览器传来的约束不可信。"""
+    tick = book.get("tickSize") or 0
+    minimum = book.get("minOrderSize") or 0
+    if not tick or not minimum:
+        raise OrderRejected("交易所未返回完整的下单约束，请刷新后重试")
+    if abs(draft["price"] / tick - round(draft["price"] / tick)) > 1e-7:
+        raise OrderRejected("价格必须符合最小变动单位 " + str(tick))
+    if not tick <= draft["price"] <= 1 - tick:
+        raise OrderRejected("价格超出市场允许的范围")
+    budget = draft["kind"] == "market" and draft["side"] == "BUY"
+    if not budget and draft["quantity"] < minimum:
+        raise OrderRejected("最小下单数量为 " + str(minimum) + " 股")
+    if budget and draft["quantity"] < 1:
+        raise OrderRejected("市价买入金额至少为 1 pUSD")
+    if draft["postOnly"] and (
+        (
+            draft["side"] == "BUY"
+            and book.get("bestAsk") is not None
+            and draft["price"] >= book["bestAsk"]
+        )
+        or (
+            draft["side"] == "SELL"
+            and book.get("bestBid") is not None
+            and draft["price"] <= book["bestBid"]
+        )
+    ):
+        raise OrderRejected("当前价格会立即成交，不能使用只挂单")
+
+
+def estimate_fill(draft: dict[str, Any], book: dict[str, Any]) -> dict[str, Any]:
+    """按保护价范围内的盘口估算能成交多少。"""
+    budget = draft["kind"] == "market" and draft["side"] == "BUY"
+    remaining = draft["quantity"]
+    shares = 0.0
+    notional = 0.0
+    levels = book["asks"] if draft["side"] == "BUY" else book["bids"]
+    for level in levels:
+        if draft["side"] == "BUY" and level["price"] > draft["price"]:
+            break
+        if draft["side"] == "SELL" and level["price"] < draft["price"]:
+            break
+        take = min(level["size"], remaining / level["price"] if budget else remaining)
+        shares += take
+        notional += take * level["price"]
+        remaining -= take * level["price"] if budget else take
+        if remaining < 1e-8:
+            break
+    return {
+        "shares": round(shares, 6),
+        "notional": round(notional, 4),
+        "averagePrice": round(notional / shares, 6) if shares else None,
+        "remaining": round(max(0.0, remaining), 6),
+    }
+
+
+def _json_list(value: Any) -> list[Any]:
+    if isinstance(value, list):
+        return value
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except json.JSONDecodeError:
+            return []
+        return parsed if isinstance(parsed, list) else []
+    return []
+
+
+async def _inventory(trading, token_id: str):
+    """同一个结果可能记在两套持仓标准上，查空的那套余额和授权都是 0。
+
+    只查一套会把另一套的持仓放行或误拦，所以两套都查，取有余额的那套。
+    """
+    queries = (
+        {"asset_type": "CONDITIONAL", "asset_id": token_id},
+        {"asset_type": "CONDITIONAL-V2", "token_id": token_id},
+    )
+    found = []
+    for query in queries:
+        try:
+            found.append(await trading.get_balance_allowance(**query))
+        except Exception:
+            continue
+    if not found:
+        raise OrderRejected("暂时查不到可卖股数，请稍后重试")
+    return max(found, key=lambda item: item.balance)
+
+
+def _drop_expired(now: float) -> None:
+    expired = [key for key, item in _previews.items() if item["expiresAt"] <= now]
+    for key in expired:
+        del _previews[key]
+
+
+async def preview(raw: dict[str, Any]) -> dict[str, Any]:
+    draft = parse_draft(raw)
     trading = await _open()
-    kind = draft.get("kind")
-    if kind == "market":
+    settings = get_settings()
+    markets = await get_json(
+        f"{settings.gamma_url}/markets", {"condition_ids": draft["conditionId"]}
+    )
+    market = markets[0] if isinstance(markets, list) and markets else None
+    if not isinstance(market, dict):
+        raise OrderRejected("找不到这个市场")
+    tokens = [str(item) for item in _json_list(market.get("clobTokenIds"))]
+    try:
+        token_index = tokens.index(draft["tokenId"])
+    except ValueError:
+        raise OrderRejected("市场与结果 token 不匹配") from None
+    if (
+        market.get("closed")
+        or market.get("archived")
+        or market.get("active") is False
+        or market.get("acceptingOrders") is not True
+    ):
+        raise OrderRejected("市场当前不接受订单")
+    book = normalize_book(
+        await get_json(f"{settings.clob_url}/book", {"token_id": draft["tokenId"]})
+    )
+    check_book(draft, book)
+    cash = await trading.get_balance_allowance(asset_type="COLLATERAL")
+    inventory = await _inventory(trading, draft["tokenId"])
+    orders = await _collect(trading.list_open_orders())
+    reserved_cash = sum(
+        max(0.0, _amount(row.original_size) - _amount(row.size_matched))
+        * _amount(row.price)
+        for row in orders
+        if row.side == "BUY"
+    )
+    reserved_shares = sum(
+        max(0.0, _amount(row.original_size) - _amount(row.size_matched))
+        for row in orders
+        if row.side == "SELL" and str(row.asset_id) == draft["tokenId"]
+    )
+    balance = max(0.0, cash.balance / 1_000_000 - reserved_cash)
+    available = max(0.0, inventory.balance / 1_000_000 - reserved_shares)
+    notional = (
+        draft["quantity"]
+        if draft["kind"] == "market" and draft["side"] == "BUY"
+        else draft["price"] * draft["quantity"]
+    )
+    if draft["side"] == "BUY" and notional > balance + 1e-8:
+        raise OrderRejected("可用余额不足（已扣除当前的买入挂单）")
+    if draft["side"] == "SELL" and draft["quantity"] > available + 1e-8:
+        raise OrderRejected("可卖股数不足（已扣除当前的卖出挂单）")
+    if draft["side"] == "BUY" and not any(cash.allowances.values()):
+        raise OrderRejected("钱包尚未完成交易授权")
+    if draft["side"] == "SELL" and not any(inventory.allowances.values()):
+        raise OrderRejected("持仓尚未完成卖出授权")
+    estimate = estimate_fill(draft, book)
+    if draft["kind"] == "market" and estimate["shares"] == 0:
+        raise OrderRejected("价格保护范围内没有可成交的盘口")
+    if draft["timeInForce"] == "FOK" and estimate["remaining"] > 1e-7:
+        raise OrderRejected("当前盘口无法完全成交，请调整数量或价格保护")
+    outcomes = _json_list(market.get("outcomes"))
+    now = time.time()
+    _drop_expired(now)
+    if len(_previews) >= 100:
+        raise OrderRejected("预览请求过多，请稍后重试")
+    preview_id = uuid.uuid4().hex
+    result = {
+        "id": preview_id,
+        "draft": draft,
+        "wallet": settings.polymarket_wallet_address,
+        "title": market.get("question") or "",
+        "outcome": outcomes[token_index] if token_index < len(outcomes) else "",
+        "expiresAt": now + PREVIEW_SECONDS,
+        "estimate": estimate,
+        "balance": round(balance, 6),
+        "availableShares": round(available, 6),
+    }
+    _previews[preview_id] = result
+    return result
+
+
+async def confirm(body: dict[str, Any]) -> dict[str, Any]:
+    preview_id = body.get("id") if isinstance(body, dict) else None
+    stored = _previews.get(preview_id) if isinstance(preview_id, str) else None
+    if stored is None or stored["expiresAt"] <= time.time():
+        raise OrderRejected("预览已过期，请重新预览")
+    draft = stored["draft"]
+    trading = await _open()
+    if draft["kind"] == "market":
+        order = (
+            {
+                "side": "BUY",
+                "amount": str(draft["quantity"]),
+                "max_spend": str(draft["quantity"]),
+                "max_price": str(draft["price"]),
+            }
+            if draft["side"] == "BUY"
+            else {
+                "side": "SELL",
+                "shares": str(draft["quantity"]),
+                "min_price": str(draft["price"]),
+            }
+        )
         signed = await trading.create_market_order(
             asset_id=draft["tokenId"],
-            side=draft["side"],
-            amount=str(draft["quantity"]),
+            order_type=draft["timeInForce"],
+            **order,
         )
     else:
         signed = await trading.create_limit_order(
@@ -111,15 +367,55 @@ async def confirm(draft: dict[str, Any]) -> dict[str, Any]:
             side=draft["side"],
             price=str(draft["price"]),
             size=str(draft["quantity"]),
+            post_only=draft["postOnly"],
+            expiration=draft["expiration"],
         )
-    result = await trading.post_order(signed)
-    return result if isinstance(result, dict) else {"result": str(result)}
+    del _previews[preview_id]
+    return _response(await trading.post_order(signed))
 
 
 async def cancel(ids: list[str]) -> dict[str, Any]:
     trading = await _open()
     result = await trading.cancel_orders(ids)
     return result if isinstance(result, dict) else {"canceled": ids}
+
+
+def _response(result: Any) -> dict[str, Any]:
+    """交易所的下单结果转成前端用的字段。拒绝时带上原因。"""
+    if isinstance(result, dict):
+        data = result
+    elif hasattr(result, "model_dump"):
+        data = result.model_dump()
+    else:
+        return {"ok": False, "message": "下单结果无法识别"}
+    if data.get("ok") is True:
+        return {
+            "ok": True,
+            "orderId": data.get("order_id"),
+            "status": data.get("status"),
+            "makingAmount": _amount(data.get("making_amount")),
+            "takingAmount": _amount(data.get("taking_amount")),
+        }
+    code = data.get("code")
+    return {
+        "ok": False,
+        "code": code,
+        "message": _REJECTED.get(code) or data.get("message") or "订单未被接受",
+    }
+
+
+# 交易所拒绝下单时的原因。未收录的用它返回的原文。
+_REJECTED = {
+    "not_enough_balance": "余额或授权不足",
+    "fak_not_filled": "保护价范围内没有可成交的对手盘，订单已取消",
+    "fok_not_filled": "当前盘口无法一次性全部成交，订单已取消",
+    "market_not_ready": "市场暂不接受新订单",
+    "post_only_would_cross": "这个价格会立即成交，不能用只挂单",
+    "post_only_mode": "当前只接受只挂单和撤单",
+    "invalid_expiration": "到期时间无效",
+    "invalid_nonce": "订单序号无效",
+    "unmatched": "没有成交",
+}
 
 
 def _order(row: Any) -> dict[str, Any]:
