@@ -1,0 +1,83 @@
+<script setup lang="ts">
+import { computed } from "vue";
+
+import { money } from "../format";
+import { connectTrading, session } from "../stores/session";
+import DialogShell from "./DialogShell.vue";
+
+const open = defineModel<boolean>("open", { required: true });
+
+const status = computed(() => session.trading);
+const readiness = computed(() => status.value?.readiness);
+
+const rows = computed(() => {
+  const current = status.value;
+  const ready = readiness.value;
+  const checks: [string, string][] = [
+    ["Session Key", current?.configured ? "本机已配置" : "等待填写"],
+    ["交易开关", current?.enabled ? "已开启" : "未开启"],
+    ["API 认证", current?.connected ? "已连接" : "未连接"],
+  ];
+  if (ready) {
+    checks.push(
+      ["账户余额", money(ready.balance) + " pUSD"],
+      ["可用余额", money(ready.availableBalance) + " pUSD（已扣除本签名账户挂单）"],
+      ["买入授权", ready.collateralApproved ? "已授权" : "需在官网完成"],
+      ["当前挂单", ready.openOrders + " 笔"],
+      ["地区检查", ready.regionBlocked ? "当前地区不可交易" : "通过"],
+      ["账户模式", ready.closedOnly ? "仅允许平仓" : "正常"],
+    );
+  }
+  return checks;
+});
+
+const note = computed(() => {
+  const ready = readiness.value;
+  if (!ready) return "";
+  if (ready.regionBlocked) return "当前地区不允许交易。";
+  if (ready.closedOnly) return "该账户目前只能卖出平仓。";
+  if (ready.canBuy) return "买入条件已通过。下单时会再次核对盘口、余额和授权。";
+  return "连接成功；买入仍需足够的可用余额和交易授权。";
+});
+
+async function connect(): Promise<void> {
+  try {
+    await connectTrading(true);
+  } catch {
+    // 错误已经写进 session.trading.error，弹层里直接显示。
+  }
+}
+</script>
+
+<template>
+  <DialogShell v-model:open="open" title="交易账户">
+    <p class="inline-note">看盘钱包：{{ session.config.walletAddress ?? "尚未设置" }}</p>
+    <p v-if="status?.account?.signer" class="inline-note">签名地址：{{ status.account.signer }}</p>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>检查项目</th>
+            <th>状态</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="row in rows" :key="row[0]">
+            <td>{{ row[0] }}</td>
+            <td>{{ row[1] }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p v-if="status?.error" class="error">{{ status.error }}</p>
+    <p v-if="note" class="inline-note">{{ note }}</p>
+    <ol class="setup-list">
+      <li>在本机 <code>.env.trading</code> 填写已获授权的 Session Key：<code>POLYMARKET_SIGNER_PRIVATE_KEY</code>。</li>
+      <li>钱包沿用 .env 的地址；设置 <code>POLYMARKET_ENABLE_TRADING=1</code>。</li>
+      <li>保存文件后点击“检查并连接”，无需重启。已连接后更换密钥或账户需重启服务。</li>
+    </ol>
+    <p class="inline-note">已有授权的 Session Key 可直接连接，无需再次申请 Builder 管理权限。密钥只填写在本机文件中。</p>
+    <a href="https://docs.polymarket.com/trading/session-keys" target="_blank" rel="noopener noreferrer">官方 Session Key 说明 ↗</a>
+    <button class="primary" @click="connect">{{ status?.connected ? "重新检查账户" : "检查并连接" }}</button>
+  </DialogShell>
+</template>

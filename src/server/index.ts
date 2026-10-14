@@ -4,9 +4,10 @@ import {
   type ServerResponse,
 } from "node:http";
 import { readFile } from "node:fs/promises";
+import { existsSync, statSync } from "node:fs";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { dirname, join } from "node:path";
+import { dirname, join, normalize, resolve, sep } from "node:path";
 import { WebSocketServer, WebSocket } from "ws";
 import { loadReadonlyConfig } from "../core/config.js";
 import { MarketStream, type StreamEvent } from "../core/stream.js";
@@ -316,6 +317,29 @@ export class Server {
         return;
       }
       if (!p.startsWith("/api/")) {
+        // Vue 构建产物放在仓库的 web/dist，和旧页面的目录分开。
+        // 命中就用它，否则落到下面的白名单，旧页面保持可用。
+        const distDir = resolve(join(__dirname, "..", "..", "web", "dist"));
+        const distFile = resolve(distDir, normalize((p === "/" ? "index.html" : p).replace(/^\/+/, "")));
+        if (distFile.startsWith(distDir + sep) && existsSync(distFile) && statSync(distFile).isFile()) {
+          const content = await readFile(distFile);
+          const type =
+            distFile.endsWith(".js") ? "text/javascript" :
+            distFile.endsWith(".css") ? "text/css" :
+            distFile.endsWith(".svg") ? "image/svg+xml" :
+            distFile.endsWith(".png") ? "image/png" :
+            "text/html";
+          res.writeHead(200, {
+            "Content-Type": type + "; charset=utf-8",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy":
+              "default-src 'self'; connect-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+            "Referrer-Policy": "no-referrer",
+          });
+          res.end(content);
+          return;
+        }
         const names: Record<string, [string, string]> = {
           "/": ["index.html", "text/html"],
           "/app.js": ["app.js", "text/javascript"],

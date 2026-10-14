@@ -1,0 +1,319 @@
+<script setup lang="ts">
+import { ref } from "vue";
+
+const SOURCES: Record<string, string> = {
+  fees: "https://docs.polymarket.com/trading/fees",
+  keys: "https://docs.polymarket.com/trading/session-keys",
+  wallet: "https://docs.polymarket.com/trading/bridge/deposit",
+  market: "https://docs.polymarket.com/trading/place-orders",
+  limit: "https://docs.polymarket.com/trading/place-orders",
+  records: "https://docs.polymarket.com/trading/wallet-activity",
+  twap: "https://docs.polymarket.com/market-data/chainlink-twap",
+};
+
+const TABS = [
+  ["fees", "手续费"],
+  ["keys", "密钥"],
+  ["wallet", "钱包"],
+  ["market", "市价下单"],
+  ["limit", "限价下单"],
+  ["records", "记录"],
+  ["twap", "TWAP"],
+];
+
+const current = ref("fees");
+</script>
+
+<template>
+  <section class="view">
+    <div class="page-heading">
+      <div>
+        <span class="eyebrow">使用说明</span>
+        <h1>文档</h1>
+      </div>
+      <a :href="SOURCES[current]" target="_blank" rel="noopener noreferrer">官方文档 ↗</a>
+    </div>
+    <div class="sub-tabs" role="group" aria-label="文档章节">
+      <button v-for="[key, label] in TABS" :key="key" type="button" :class="{ selected: current === key }" @click="current = key!">
+        {{ label }}
+      </button>
+    </div>
+
+    <div v-show="current === 'fees'">
+      <section class="data-section">
+        <h2>怎么算</h2>
+        <p class="formula">手续费 = 股数 × 费率 × 成交价 × (1 − 成交价)</p>
+        <p>
+          费率只按市场类别定，不随价格变化。公式里随价格变化的是
+          <b>成交价 × (1 − 成交价)</b>：30¢ 和 70¢ 的这个乘积相同，所以买同样的股数，两边扣的钱一样。
+        </p>
+        <p>只有吃单付费，挂单等别人来吃不收费。扣下的手续费每天按类别返还一部分给做市方。</p>
+      </section>
+      <section class="data-section">
+        <h2>同样买 100 股，科技市场（费率 4%）</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>成交价</th>
+                <th>花费</th>
+                <th>手续费</th>
+                <th>占花费</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td>5¢</td><td>$5.00</td><td>$0.19</td><td>3.8%</td></tr>
+              <tr><td>30¢</td><td>$30.00</td><td>$0.84</td><td>2.8%</td></tr>
+              <tr><td>50¢</td><td>$50.00</td><td>$1.00</td><td>2.0%</td></tr>
+              <tr><td>70¢</td><td>$70.00</td><td>$0.84</td><td>1.2%</td></tr>
+              <tr><td>95¢</td><td>$95.00</td><td>$0.19</td><td>0.2%</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="inline-note">30¢ 和 70¢ 的手续费同为 $0.84，但 30¢ 只花了 $30，所以占花费的比例更高。</p>
+      </section>
+      <section class="data-section">
+        <h2>各类市场的费率</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>类别</th>
+                <th>吃单费率</th>
+                <th>100 股在 50¢ 的手续费</th>
+                <th>返还做市方</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td>加密</td><td>7%</td><td>$1.75</td><td>20%</td></tr>
+              <tr><td>体育、经济、文化、天气、其他</td><td>5%</td><td>$1.25</td><td>15% 或 25%</td></tr>
+              <tr><td>金融、政治、提及、科技</td><td>4%</td><td>$1.00</td><td>25%</td></tr>
+              <tr><td>地缘</td><td>0</td><td>$0.00</td><td>—</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="inline-note">单个市场以它自己的 feeSchedule.rate 为准，下单面板的「手续费」一行读的就是这个值。费率表来自官方文档，返还比例按文档所列类别。</p>
+      </section>
+    </div>
+
+    <div v-show="current === 'keys'">
+      <section class="data-section">
+        <h2>先看钱包类型</h2>
+        <p>邮箱登录本身不影响能不能下单，决定因素是钱包类型。本账户是 Deposit Wallet，签名类型为 3。</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>钱包</th><th>签名类型</th><th>资金地址</th><th>谁签名</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>Deposit Wallet</td><td>3</td><td>Deposit Wallet</td><td>Deposit Wallet</td></tr>
+              <tr><td>Proxy Wallet（旧邮箱）</td><td>1</td><td>Proxy Wallet</td><td>账户 signer</td></tr>
+              <tr><td>Safe Wallet</td><td>2</td><td>Safe Wallet</td><td>外部 signer</td></tr>
+              <tr><td>EOA</td><td>0</td><td>EOA</td><td>EOA 自己</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <section class="data-section">
+        <h2>下单实际需要的密钥</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>材料</th><th>存在哪</th><th>用途</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>签名私钥</td><td>.env.trading</td><td>给订单签名。本账户用已授权的 Session Key</td></tr>
+              <tr><td>Builder 三项</td><td>.env.trading</td><td>鉴权 Builder 请求，不能代替订单签名</td></tr>
+              <tr><td>CLOB L2 凭证</td><td>程序派生</td><td>提交订单时的请求签名，由签名器生成</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="inline-note">Relayer API Key 只用于免 gas 的链上操作，不能当作订单签名。邮箱、密码、登录 Cookie 也不能下单。</p>
+      </section>
+      <section class="data-section">
+        <h2>怎么拿到</h2>
+        <p>Session Key 在本机生成，再由钱包所有者授权。邮箱登录拿不到所有者私钥，所以只能走这条路。</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>步骤</th><th>做什么</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>1</td><td>确认账户是 Deposit Wallet。旧的 Safe、Proxy 钱包还不支持</td></tr>
+              <tr><td>2</td><td>在官网 Settings → Builders 创建 Builder API Key，再写信到 builder@polymarket.com 申请 Session Key 管理权限。目前是 Beta，需要批准</td></tr>
+              <tr><td>3</td><td>本机生成一把新的 EOA 私钥，由钱包所有者签名，调用 authorizeSessionKey() 授权。普通预测市场只需要 CLOB 权限</td></tr>
+              <tr><td>4</td><td>把这把私钥写入 .env.trading，终端用它签单</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="inline-note">有效期固定 180 天，更短的期限会被拒绝，提前停用只能撤销。邮件和页面里都不要发送 Secret、Passphrase 或私钥。</p>
+      </section>
+      <section class="data-section">
+        <h2>Session Key 的边界</h2>
+        <p>Session Key 只能用在 Deposit Wallet 上，由钱包所有者授权。它能签 CLOB 订单，不能提现。</p>
+        <p class="inline-note">授权管理需要 Builder API Key，该功能目前仍是 Beta。密钥只写在本机文件里，不粘贴到页面。</p>
+      </section>
+    </div>
+
+    <div v-show="current === 'wallet'">
+      <section class="data-section">
+        <h2>申请入金地址</h2>
+        <p>向公开的 Bridge 申请一个收款地址。这一步不登录、不签名、不转账。</p>
+        <p class="formula">POST https://bridge.polymarket.com/deposit</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>字段</th><th>位置</th><th>说明</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>address</td><td>请求体</td><td>你的 Polymarket 钱包地址</td></tr>
+              <tr><td>X-Builder-Code</td><td>请求头</td><td>可选。不带也能成功</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="formula">{ "address": { "evm": "0x…", "svm": "…", "btc": "…", "tron": "…" } }</p>
+        <p class="inline-note">本终端只使用返回里的 evm 地址，并只展示 BNB Smart Chain 的 USDT。</p>
+      </section>
+      <section class="data-section">
+        <h2>支持的资产</h2>
+        <p class="formula">GET https://bridge.polymarket.com/supported-assets</p>
+        <p>返回每条链支持的代币、合约地址、小数位和最低入金金额。没有参数。</p>
+      </section>
+      <section class="data-section">
+        <h2>到账状态</h2>
+        <p class="formula">GET https://bridge.polymarket.com/status/{address}</p>
+        <p>返回该地址的跨链转账及状态。到账后记为 Polygon 上的 pUSD。</p>
+        <p class="inline-note">本终端对应 GET /api/deposit，它合并上面三个结果。出入金流水是 GET /api/transfers。两个接口都不签名、不广播。</p>
+      </section>
+    </div>
+
+    <div v-show="current === 'market'">
+      <section class="data-section">
+        <h2>参数</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>字段</th><th>说明</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>tokenId</td><td>要交易的结果</td></tr>
+              <tr><td>side</td><td>BUY 或 SELL</td></tr>
+              <tr><td>quantity</td><td>买入按金额（含费上限），卖出按股数</td></tr>
+              <tr><td>price</td><td>价格保护。买入是最高成交价，卖出是最低成交价，默认 99.9¢</td></tr>
+              <tr><td>timeInForce</td><td>FAK 能成多少成多少，FOK 必须全部成交</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="inline-note">成交价仍按盘口，保护价只是边界。盘口变动不会改掉这个值。</p>
+      </section>
+      <section class="data-section">
+        <h2>先预览，再确认</h2>
+        <p class="formula">POST /api/trading/preview</p>
+        <p>用上面的参数返回预计成交额，不提交。</p>
+        <p class="formula">POST /api/trading/confirm</p>
+        <p>沿用预览的参数签名并提交。两个请求都要带页面下发的 X-Terminal-Token。</p>
+        <p class="inline-note">余额不足、超过价格保护、会话失效都会直接拒绝，不会部分提交。</p>
+      </section>
+    </div>
+
+    <div v-show="current === 'limit'">
+      <section class="data-section">
+        <h2>和市价的差别</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>字段</th><th>说明</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>price</td><td>委托价，不是价格保护</td></tr>
+              <tr><td>quantity</td><td>股数。买入卖出都按股数</td></tr>
+              <tr><td>timeInForce</td><td>GTC 一直有效，GTD 到指定时间</td></tr>
+              <tr><td>expiration</td><td>仅 GTD 需要，Unix 秒</td></tr>
+              <tr><td>postOnly</td><td>为真时只挂单，会立即成交则拒绝</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="inline-note">GTC 没有失效时间，列表里显示为「—」。限价单挂出后不占手续费，被吃掉才由对方付费。</p>
+      </section>
+      <section class="data-section">
+        <h2>提交、查询、撤销</h2>
+        <p>提交同样先过 POST /api/trading/preview，再由 POST /api/trading/confirm 签名提交。</p>
+        <p class="formula">GET /api/trading/orders</p>
+        <p>返回当前签名账户的未成交挂单，含价格、数量、已成交、下单时间和失效时间。</p>
+        <p class="formula">POST /api/trading/cancel　　{ "ids": ["订单号"] }</p>
+        <p class="inline-note">只能撤销本签名账户的挂单。官网或其他 Session Key 的挂单不会出现在这里。</p>
+      </section>
+    </div>
+
+    <div v-show="current === 'records'">
+      <section class="data-section">
+        <h2>持仓</h2>
+        <p class="formula">GET https://data-api.polymarket.com/v2/positions?user={地址}</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>参数</th><th>说明</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>user</td><td>钱包地址</td></tr>
+              <tr><td>limit</td><td>每页数量。本终端一次取 500</td></tr>
+              <tr><td>status</td><td>不传时同时返回持有中和已结算未赎回</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="inline-note">本终端的 GET /api/positions 会把已结算未赎回拆开，并按现价高于 0.5 标出仍有价值的。</p>
+      </section>
+      <section class="data-section">
+        <h2>账户活动</h2>
+        <p class="formula">GET https://data-api.polymarket.com/v2/activity?user={地址}</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>参数</th><th>说明</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>type</td><td>TRADE、SPLIT、MERGE、REDEEM、REWARD、CONVERSION、YIELD</td></tr>
+              <tr><td>cursor</td><td>下一页游标</td></tr>
+              <tr><td>sortBy</td><td>TIMESTAMP、TOKENS 或 CASH</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="inline-note">默认不含充值和提现。终端每页显示 20 条，并隐藏 YIELD。</p>
+      </section>
+      <section class="data-section">
+        <h2>成交流水</h2>
+        <p class="formula">GET https://data-api.polymarket.com/v2/trades</p>
+        <p>不带 user 时返回全市场成交；带 user 只返回该地址。终端对应 GET /api/trades，每次取 50 条，标题显示为「事件 · 结果」。</p>
+      </section>
+    </div>
+
+    <div v-show="current === 'twap'">
+      <section class="data-section">
+        <h2>哪些市场用 TWAP</h2>
+        <p>加密货币的涨跌市场用 Chainlink TWAP 结算，其余预测市场仍由 UMA 决议。</p>
+        <p class="inline-note">官方价格流只提供固定 60 秒窗口。结算页没有写明每个周期用多长的窗口。</p>
+      </section>
+      <section class="data-section">
+        <h2>怎么判输赢</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>价格</th><th>取自</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>基准价</td><td>窗口开始时的 TWAP</td></tr>
+              <tr><td>结算价</td><td>窗口结束时的 TWAP</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>结算价大于或等于基准价为涨，低于基准价为跌。两边用同一条价格流。</p>
+        <p class="inline-note">Chainlink 不公开采样边界和缺失值的处理方式，不要自己复算这个价格。</p>
+      </section>
+      <section class="data-section">
+        <h2>价格从哪读</h2>
+        <p class="formula">wss://ws-live-v2.polymarket.com/ws　　主题 price.crypto.twap</p>
+        <p>订阅前要用 CLOB 的 key、secret、passphrase 登录。返回的 windowSeconds 固定为 60，描述的是回看窗口，不是推送间隔。</p>
+      </section>
+    </div>
+  </section>
+</template>

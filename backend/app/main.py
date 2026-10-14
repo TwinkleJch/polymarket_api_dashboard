@@ -15,6 +15,8 @@ from .stream import MarketStream
 from .upstream import close, get_json, post_json
 
 WEB_DIR = Path(__file__).resolve().parents[2] / "src" / "web"
+# Vue 构建产物。存在时优先用它，找不到再退回下面的白名单。
+DIST_DIR = Path(__file__).resolve().parents[2] / "web" / "dist"
 STATIC_FILES = {
     "/": "index.html",
     "/app.js": "app.js",
@@ -278,8 +280,21 @@ async def market_socket(socket: WebSocket) -> None:
         await stream.set_tokens(set().union(*sockets.values()) if sockets else set())
 
 
+def dist_file(path: str) -> Path | None:
+    """只认 dist 目录里的真实文件。`..` 和目录穿越一律当没找到。"""
+    if not DIST_DIR.is_dir():
+        return None
+    candidate = (DIST_DIR / (path or "index.html")).resolve()
+    if not candidate.is_relative_to(DIST_DIR.resolve()) or not candidate.is_file():
+        return None
+    return candidate
+
+
 @app.get("/{path:path}")
 async def frontend(path: str) -> FileResponse:
+    built = dist_file(path)
+    if built is not None:
+        return FileResponse(built)
     name = STATIC_FILES.get("/" + path)
     if name is None:
         raise HTTPException(404, "页面不存在")

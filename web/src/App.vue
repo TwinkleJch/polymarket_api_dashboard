@@ -1,0 +1,74 @@
+<script setup lang="ts">
+import { onMounted } from "vue";
+
+import { api } from "./api";
+import AppHeader from "./components/AppHeader.vue";
+import SettingsDialog from "./components/SettingsDialog.vue";
+import { usePolling } from "./polling";
+import { loadAccount } from "./stores/account";
+import { connectTrading, loadHeaderFunds, refreshTrading, session, toast } from "./stores/session";
+import { onAccountChanged } from "./stream";
+import { readSaved, save } from "./format";
+import type { OrderResult } from "./types";
+
+const STATUS: Record<string, string> = {
+  live: "已挂单",
+  matched: "已撮合，等待结算",
+  delayed: "已接受，等待延迟撮合",
+  unmatched: "未成交",
+};
+
+onMounted(async () => {
+  document.documentElement.dataset.theme = session.theme;
+  try {
+    session.config = await api<{ walletAddress: string | null; csrfToken: string }>("/api/config");
+  } catch (error) {
+    toast(error instanceof Error ? error.message : String(error));
+  }
+  onAccountChanged(() => {
+    window.setTimeout(() => void connectTrading(false).catch(() => undefined), 800);
+  });
+  await refreshTrading();
+  // 余额只在 connect 里返回。服务端记着已连接时也要读一次，
+  // 否则刷新后 readiness 是空的，钱包一直显示未连接。
+  if (session.trading?.configured && session.trading.enabled) {
+    await connectTrading(false).catch(() => undefined);
+    void loadAccount();
+  } else {
+    void loadHeaderFunds();
+  }
+  await recoverPending();
+});
+
+async function recoverPending(): Promise<void> {
+  const pending = readSaved<string | null>("poly:pending-order", null);
+  if (!pending) return;
+  try {
+    const result = await api<OrderResult | null>("/api/trading/result?id=" + encodeURIComponent(pending));
+    if (result) {
+      if (result.ok) toast((STATUS[result.status ?? ""] ?? result.status ?? "") + " · " + (result.orderId ?? ""));
+      else toast("订单未接受：" + (result.message ?? ""));
+      save("poly:pending-order", null);
+    } else {
+      toast("有一次提交尚未确认，请先核对挂单和成交");
+    }
+  } catch (error) {
+    toast(error instanceof Error ? error.message : String(error));
+  }
+}
+
+usePolling(30000, () => true, () => void loadHeaderFunds());
+</script>
+
+<template>
+  <AppHeader @open-settings="session.settingsOpen = true" />
+  <div v-show="session.toast" class="toast" role="status">{{ session.toast }}</div>
+  <main>
+    <router-view />
+  </main>
+  <footer>
+    <span>Polymarket 数据 · 本地终端</span>
+    <span>本地终端</span>
+  </footer>
+  <SettingsDialog v-model:open="session.settingsOpen" />
+</template>
