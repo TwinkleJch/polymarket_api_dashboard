@@ -26,11 +26,13 @@ export function orderTitle(order: Order): string {
 }
 
 let accountRefreshing = false;
-export async function loadAccount(): Promise<void> {
+export async function loadAccount(limit: number = 500): Promise<void> {
   if (accountRefreshing) return;
   accountRefreshing = true;
   try {
-    const data = await api<{ open?: Position[]; redeemable?: Position[] }>("/api/positions");
+    const data = await api<{ open?: Position[]; redeemable?: Position[] }>(
+      "/api/positions" + (limit !== 500 ? `?limit=${limit}` : "")
+    );
     account.positions = data.open ?? [];
     account.redeemable = data.redeemable ?? [];
     account.error = "";

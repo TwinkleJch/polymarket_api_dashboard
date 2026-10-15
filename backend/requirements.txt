@@ -4,3 +4,4 @@ httpx==0.28.1
 websockets==15.0.1
 pydantic-settings==2.11.0
 polymarket-client==0.13.0
+watchfiles==0.24.0

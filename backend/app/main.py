@@ -1,5 +1,6 @@
 """本机交易终端。只监听 loopback，页面和接口走同一来源。"""
 
+import asyncio
 import secrets
 import time
 from pathlib import Path
@@ -10,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import comments, discovery, trading
 from .journal import JournalUnavailable, OrderUnknown
-from .config import get_settings
+from .config import clear_settings_cache, get_settings
 from .normalize import activity, book as normalize_book, history as normalize_history, page, position, trade
 from .stream import MarketStream
 from .upstream import close, get_json, post_json
@@ -54,6 +55,8 @@ def require_mutation(request: Request) -> None:
 async def startup() -> None:
     stream.on(_broadcast_market)
     await stream.start()
+    # 启动配置文件监听，支持热重载
+    asyncio.create_task(_watch_config())
 
 
 @app.on_event("shutdown")
@@ -157,12 +160,15 @@ async def history(tokenId: str, interval: str = "1d") -> list:
 
 
 @app.get("/api/positions")
-async def positions(request: Request) -> dict:
+async def positions(request: Request, limit: int = 500) -> dict:
     settings = get_settings()
     wallet = settings.polymarket_wallet_address
     if not wallet:
         return {"open": [], "redeemable": [], "valuable": []}
-    raw = await get_json(f"{settings.data_url}/v2/positions", {"user": wallet, "limit": 500})
+    # 首页只显示 8 条，完整列表页才拉 500 条
+    if limit < 1 or limit > 500:
+        limit = 500
+    raw = await get_json(f"{settings.data_url}/v2/positions", {"user": wallet, "limit": limit})
     rows = await discovery.localize(page(raw, position)["data"], locale_of(request))
     redeemable = [row for row in rows if row.get("status") == "REDEEMABLE"]
     return {
@@ -372,6 +378,25 @@ async def _gather(*awaitables):
     import asyncio
 
     return await asyncio.gather(*awaitables)
+
+
+async def _watch_config() -> None:
+    """监听配置文件变化，自动清除缓存。"""
+    try:
+        from watchfiles import awatch
+    except ImportError:
+        return  # watchfiles 未安装，跳过热重载
+
+    env_files = [Path(".env"), Path(".env.trading")]
+    existing = [f for f in env_files if f.exists()]
+    if not existing:
+        return
+
+    async for changes in awatch(*existing, stop_event=None):
+        # 配置文件变化，清除缓存
+        clear_settings_cache()
+        # 给用户一点提示（开发时有用）
+        print(f"配置文件已更新，缓存已清除")
 
 
 @app.exception_handler(HTTPException)

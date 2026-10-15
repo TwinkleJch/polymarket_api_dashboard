@@ -67,3 +67,8 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+def clear_settings_cache() -> None:
+    """清除配置缓存，强制下次调用重新读取环境变量。"""
+    get_settings.cache_clear()

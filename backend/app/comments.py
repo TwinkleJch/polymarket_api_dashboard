@@ -1,7 +1,10 @@
 """事件评论。原文取自 Gamma，中文译文按评论 id 缓存。"""
 
 import asyncio
+import json
 import re
+from collections import OrderedDict
+from pathlib import Path
 from typing import Any
 
 from .config import get_settings
@@ -19,8 +22,13 @@ TRANSLATE_CONCURRENCY = 4
 TRANSLATE_URL = "https://clients5.google.com/translate_a/t"
 # 评论正文里不会出现的分隔符，用来把多条拼进一次请求再拆开。
 SEPARATOR = "\n⸻\n"
+# 翻译缓存 LRU 上限，避免内存无限增长。
+CACHE_LIMIT = 10000
 
-_translations: dict[str, str] = {}
+# 翻译缓存持久化路径。
+_cache_path = Path(".local/comment-translations.json")
+# 翻译缓存，LRU 结构，最近使用的在末尾。
+_translations: OrderedDict[str, str] = OrderedDict()
 
 
 def normalize(raw: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -69,9 +77,13 @@ def _count(value: Any) -> int:
 def apply_translations(rows: list[dict[str, Any]], translated: dict[str, str]) -> None:
     """把译文写进评论。没有译文的保持原文，并照样处理回复。"""
     for row in rows:
-        text = translated.get(row["id"])
+        comment_id = row["id"]
+        text = translated.get(comment_id)
         if text and text != row["body"]:
             row["translation"] = text
+            # 访问时更新 LRU 顺序。
+            if comment_id in _translations:
+                _translations.move_to_end(comment_id)
         apply_translations(row["replies"], translated)
 
 
@@ -144,6 +156,9 @@ async def _translate_batch(batch: list[dict[str, Any]]) -> dict[str, str]:
         # 照样缓存，避免每次刷新都重试；前端发现译文与原文相同就不重复显示。
         done[row["id"]] = cleaned
         _translations[row["id"]] = cleaned
+        # LRU 淘汰最旧的条目。
+        if len(_translations) > CACHE_LIMIT:
+            _translations.popitem(last=False)
     return done
 
 
@@ -162,6 +177,7 @@ def _translated_text(result: Any) -> str | None:
 
 async def fetch(event_id: str, locale: str, pages: int = 5) -> dict[str, Any]:
     """取一个事件的评论。英文界面不翻译。"""
+    _load_cache()
     settings = get_settings()
     # Gamma 对超出范围的 offset 返回 422，而不是空列表，所以逐页取、遇 422 停。
     # 单页实测上限约 260 条，这里每页按 200 取，最多 pages 页。
@@ -193,6 +209,8 @@ async def fetch(event_id: str, locale: str, pages: int = 5) -> dict[str, Any]:
         # 先取新译文，再把缓存里已有的一起写上。缓存命中的不会重新翻译。
         fresh = await translate(rows)
         apply_translations(rows, {**_translations, **fresh})
+        if fresh:
+            _save_cache()
     return {"comments": rows, "translated": locale != "en"}
 
 
@@ -209,4 +227,27 @@ def clear_cache() -> None:
     """测试用：清空译文缓存。"""
     _translations.clear()
 
+
+def _load_cache() -> None:
+    """从磁盘加载翻译缓存。加载失败不报错，重新从空开始。"""
+    if _translations:
+        return  # 已加载过，不重复读
+    try:
+        if _cache_path.exists():
+            data = json.loads(_cache_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                # 加载时保持 LRU 顺序，超限时只取最新的。
+                items = list(data.items())[-CACHE_LIMIT:]
+                _translations.update(items)
+    except Exception:
+        pass  # 损坏或读取失败，从空缓存开始
+
+
+def _save_cache() -> None:
+    """持久化翻译缓存到磁盘。写入失败不阻塞翻译流程。"""
+    try:
+        _cache_path.parent.mkdir(parents=True, exist_ok=True)
+        _cache_path.write_text(json.dumps(dict(_translations), ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass  # 写入失败不影响翻译功能
 

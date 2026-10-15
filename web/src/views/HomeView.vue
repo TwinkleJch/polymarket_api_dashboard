@@ -45,7 +45,7 @@ function parseMarketUrl(value: string): { eventSlug: string; marketSlug: string 
 
 onMounted(() => {
   recent.value = recentMarkets();
-  void loadAccount();
+  void loadAccount(8);  // 首页只显示 8 条
 });
 
 async function openUrl(): Promise<void> {
