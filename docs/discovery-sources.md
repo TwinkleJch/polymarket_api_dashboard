@@ -23,6 +23,6 @@
 
 - https://docs.polymarket.com/trading/session-keys
 - https://docs.polymarket.com/trading/place-orders
-- @polymarket/client 0.11.0 的已安装类型与实现
+- 当时核对的是 @polymarket/client 0.11.0 的已安装类型与实现。后端后来改用 Python 版官方 SDK polymarket-client，现为 0.13.0，对应的是 AsyncSecureClient。
 
-createSecureClient({signer, wallet}) 可使用已授权的 Session Key；Builder/owner 权限是首次注册流程的要求，并非使用现有授权的必要配置。只允许 ClobAuth、Order、TypedDataSign 签名，禁止自动部署、授权或资金操作。
+createSecureClient({signer, wallet}) 可使用已授权的 Session Key；Builder/owner 权限是首次注册流程的要求，并非使用现有授权的必要配置。只允许 ClobAuth、Order、TypedDataSign 签名，禁止自动部署、授权或资金操作。Node 版把这个限制做在自己的签名器里；Python 版交给 polymarket-client，由它按钱包类型选择签名方式。

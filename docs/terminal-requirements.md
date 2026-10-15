@@ -28,7 +28,7 @@
 - https://docs.polymarket.com/trading/wallets-auth
 - https://docs.polymarket.com/trading/session-keys
 - https://docs.polymarket.com/trading/place-orders
-- 已安装 @polymarket/client 0.11.0 的类型声明。
+- 当时核对的是 @polymarket/client 0.11.0 的类型声明。后端后来改用 Python 版官方 SDK polymarket-client，现为 0.13.0。
 
 以当前 SDK 为准：抵押品为 pUSD，SDK 支持 assetId；原交易设计文档中的手写签名与接口示例不作为实现依据。
 

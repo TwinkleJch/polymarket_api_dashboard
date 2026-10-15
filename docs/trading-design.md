@@ -1,4 +1,6 @@
 > 历史研究文档，保留原始调研记录。当前实现、配置和已验证范围请阅读 [README](../README.md) 与 [testing.md](testing.md)；本文早期接口及签名示例不作为运行依据。
+>
+> 文中的 `src/server`、`src/trading`、`src/web` 指向当时的 Node 版代码，那套已在 2026-10 删除。现在的后端在 `backend/app`，前端在 `web/src`。
 
 # 下单功能设计文档
 

@@ -112,3 +112,42 @@ export function save(key: string, value: unknown): boolean {
     return false;
   }
 }
+
+export interface RecentMarket {
+  eventSlug: string;
+  eventTitle: string;
+  /** 打开时选中的具体市场。一个事件下有多个选项时，点回来落到这个选项。 */
+  marketId: string;
+  /** 打开那一刻的成交量和流动性，都是整个事件的数。没有则是当时没取到。 */
+  volume: number | null;
+  volume24hr: number | null;
+  volume1wk: number | null;
+  liquidity: number | null;
+  openedAt: number;
+}
+
+const RECENT_LIMIT = 100;
+
+/** 最近打开的市场，新的在前，一个事件只留一条。只记在这台浏览器上。 */
+export function recentMarkets(): RecentMarket[] {
+  const saved = readSaved<unknown>("poly:recent", []);
+  if (!Array.isArray(saved)) return [];
+  return saved
+    .filter(
+      (item): item is RecentMarket =>
+        !!item && typeof item.eventSlug === "string" && typeof item.marketId === "string",
+    )
+    .map((item) => ({
+      ...item,
+      // 旧记录没有这几个字段，补成 null，表格里显示成“—”。
+      volume: typeof item.volume === "number" ? item.volume : null,
+      volume24hr: typeof item.volume24hr === "number" ? item.volume24hr : null,
+      volume1wk: typeof item.volume1wk === "number" ? item.volume1wk : null,
+      liquidity: typeof item.liquidity === "number" ? item.liquidity : null,
+    }));
+}
+
+export function rememberMarket(entry: RecentMarket): void {
+  const next = [entry, ...recentMarkets().filter((item) => item.eventSlug !== entry.eventSlug)].slice(0, RECENT_LIMIT);
+  save("poly:recent", next);
+}

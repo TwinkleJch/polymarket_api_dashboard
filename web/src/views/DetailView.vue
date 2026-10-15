@@ -12,7 +12,7 @@ import { arr, cents, compact, date, marketLabel, money, number, outcomeLabel, pc
 import { usePolling } from "../polling";
 import { account, loadAccount, loadActivity, loadOrders, orderTitle } from "../stores/account";
 import { detail, loadHistory, loadSnapshot, openEvent, selectMarket } from "../stores/detail";
-import { isFavorite, session, toggleFavorite } from "../stores/session";
+import { session } from "../stores/session";
 import { subscribe } from "../stream";
 import type { Market } from "../types";
 
@@ -142,10 +142,7 @@ watch(
 <template>
   <section class="view">
     <div class="detail-top">
-      <router-link to="/markets" class="back">← 返回市场</router-link>
-      <button v-if="detail.event" class="quiet" @click="toggleFavorite(detail.event!)">
-        {{ isFavorite(detail.event.slug) ? "★ 已加入自选" : "☆ 加入自选" }}
-      </button>
+      <router-link to="/" class="back">← 返回首页</router-link>
     </div>
 
     <div v-if="detail.loading" class="loading">正在获取数据…</div>

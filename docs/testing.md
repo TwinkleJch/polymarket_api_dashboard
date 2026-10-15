@@ -2,6 +2,8 @@
 
 日期：2026-09-28。环境：Windows、Node.js 24.19.0、@polymarket/client 0.11.0。
 
+这一节记录的是当时 Node 版本的验证。那套代码已在 2026-10 删除，下面的命令和文件路径不再能运行，只留作当时覆盖了哪些情况的记录。现在的检查见 README 的「检查」一节，后端用 `pytest`，前端用 `npm run build`。
+
 ## 自动验证
 
 - npm run typecheck：TypeScript 源码与测试类型检查。

@@ -377,16 +377,39 @@ main {
   margin-bottom: 24px;
 }
 .market-entry {
-  display: grid;
-  grid-template-columns: minmax(250px, 0.75fr) minmax(320px, 1.25fr);
-  gap: 8px 24px;
-  align-items: end;
-  margin: 0 0 22px;
-  padding: 16px 18px;
-  border: 1px solid var(--border);
-  border-radius: 16px;
+  display: flex;
+  align-items: center;
+  gap: 0;
+  width: min(460px, 100%);
+  margin: 0 auto 22px;
+  padding: 4px 4px 4px 16px;
   background: var(--panel);
-  box-shadow: var(--shadow);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  transition: border-color 160ms;
+}
+.market-entry:focus-within {
+  border-color: var(--accent);
+}
+.market-entry input {
+  min-width: 0;
+  flex: 1;
+  background: transparent;
+  border: 0;
+  padding: 8px 0;
+}
+.market-entry input:focus-visible {
+  outline: 0;
+}
+.market-entry button {
+  border: 0;
+  border-radius: 999px;
+  padding: 8px 18px;
+}
+.market-entry > .error {
+  flex-basis: 100%;
+  margin: 0;
+  padding: 0 4px 6px;
 }
 .market-entry-copy h2 {
   margin: 0 0 5px;
@@ -1268,7 +1291,15 @@ dialog p {
   padding: 12px 14px;
 }
 .data-section > h2 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
   margin-bottom: 15px;
+}
+.data-section > h2 a {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 450;
 }
 .sub-tabs {
   display: flex;

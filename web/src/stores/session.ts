@@ -4,23 +4,15 @@ import { api, post } from "../api";
 import { readSaved, save } from "../format";
 import type { TradingStatus } from "../types";
 
-interface Favorite {
-  slug: string;
-  title: string;
-}
-
-const savedFavorites = readSaved<Favorite[]>("poly:favorites", []);
-
 export const session = reactive({
   locale: (readSaved("poly:locale", "zh") as string) === "en" ? "en" : "zh",
   theme: (readSaved("poly:theme:v2", "light") as string) === "dark" ? "dark" : "light",
-  favorites: (Array.isArray(savedFavorites) ? savedFavorites : [])
-    .filter((item) => item && typeof item.slug === "string")
-    .slice(0, 300) as Favorite[],
   config: { walletAddress: null as string | null, csrfToken: "" },
   trading: null as TradingStatus | null,
   portfolio: null as number | null,
   cash: null as number | null,
+  /** 扣掉买入挂单占用后还能下单的现金。 */
+  available: null as number | null,
   connected: false,
   /** 当前订阅的 token。空字符串表示不订阅。由路由守卫维护。 */
   token: "",
@@ -30,6 +22,7 @@ export const session = reactive({
 });
 
 let toastTimer = 0;
+
 export function toast(message: string): void {
   session.toast = message;
   clearTimeout(toastTimer);
@@ -38,21 +31,11 @@ export function toast(message: string): void {
   }, 6000);
 }
 
-export function isFavorite(slug: string): boolean {
-  return session.favorites.some((item) => item.slug === slug);
-}
-
-export function toggleFavorite(event: { slug: string; title: string }): void {
-  if (isFavorite(event.slug)) {
-    session.favorites = session.favorites.filter((item) => item.slug !== event.slug);
-  } else {
-    if (session.favorites.length >= 300) {
-      toast("自选最多保存 300 个事件");
-      return;
-    }
-    session.favorites.push({ slug: event.slug, title: event.title });
-  }
-  if (!save("poly:favorites", session.favorites)) toast("浏览器存储不可用，本次收藏无法持久保存");
+/** App 组件卸载时调用，清理定时器避免访问已销毁的响应式对象。 */
+export function clearToastTimer(): void {
+  clearTimeout(toastTimer);
+  toastTimer = 0;
+  session.toast = "";
 }
 
 export function setTheme(theme: "light" | "dark"): void {
@@ -90,6 +73,7 @@ export async function loadHeaderFunds(): Promise<void> {
     );
     session.portfolio = readiness && positions ? readiness.balance + positionValue : null;
     session.cash = readiness ? readiness.balance : null;
+    session.available = readiness ? readiness.availableBalance : null;
   } finally {
     fundsLoading = false;
   }

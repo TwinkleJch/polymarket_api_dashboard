@@ -1,16 +1,18 @@
-# 迁移到服务器
+# 后端的来历
 
-本机是 Node 24 直接跑 `src/server`。服务器上改为 Python：FastAPI 提供原来的 `/api` 接口和页面，官方 `polymarket-client` 负责签名。前端 `src/web` 不改，接口路径和返回字段保持一致。
+后端最初是 Node.js 24 加 TypeScript，代码在 `src/`，用官方 `@polymarket/client` 签名。后来移植为 Python：FastAPI 提供原来的 `/api` 接口和页面，官方 `polymarket-client` 负责签名。前端先是 `src/web` 里的原生页面，之后重写为 Vue 3，接口路径和返回字段两边保持一致。
+
+2026-10 确认不再回退到 Node 版，`src/`、`tests/` 和配套的 `package.json`、`tsconfig.json` 已从仓库删除。需要时从这次删除之前的 git 历史里找回。现在只有一套后端，就是 `backend/`。
 
 当前没有需要落库的数据。订单、持仓、活动、出入金都向上游实时读取，所以没有上 SQLite。如果以后要存本地订单日志或操作审计，再加一个 SQLite 文件，不要为了用而用。
 
-## 服务器上要有什么
+## 运行要求
 
 - Python 3.11 或更新版本。
 - 能访问 `gamma-api.polymarket.com`、`clob.polymarket.com`、`data-api.polymarket.com`、`bridge.polymarket.com` 和 `wss://ws-subscriptions-clob.polymarket.com`。
-- 一个只监听本机的反向代理入口。应用本身继续只绑 `127.0.0.1`。
+- 只监听本机。要对外就在前面加一层反向代理，应用本身继续只绑 `127.0.0.1`。
 
-## 部署步骤
+## 部署
 
 ```bash
 cd /opt/polymarket-tool
@@ -18,7 +20,7 @@ python3 -m venv .venv
 .venv/bin/pip install -r backend/requirements.txt
 ```
 
-配置沿用本机的两个文件，放在仓库根目录：
+配置沿用两个文件，放在仓库根目录：
 
 - `.env` 放 `POLYMARKET_WALLET_ADDRESS`。
 - `.env.trading` 放签名私钥和 Builder 凭证，`POLYMARKET_ENABLE_TRADING` 先保持 `0`。
@@ -44,16 +46,11 @@ cd backend
 
 前面再加一层自己的登录（基本认证或 SSO）。应用内的令牌只防止本机别的网页误调用，不是远程身份认证。
 
-## 切换顺序
+## 开启交易
 
 1. 先以 `POLYMARKET_ENABLE_TRADING=0` 启动，打开页面核对市场、持仓、活动和出入金。这一步不会签名。
 2. 确认无误后把开关改为 `1` 并重启。交易客户端按钱包类型自动选择签名方式，Deposit Wallet 走签名类型 3。
 3. 先下一笔最小金额的限价单并立即撤销，确认签名地址和余额读取都正确，再正常使用。
-4. 本机的 Node 服务确认不再需要后停掉。两边不要同时开着交易。
-
-## 回退
-
-Python 版和 Node 版读同一套配置、服务同一套页面。出问题就停掉 uvicorn，回到 `npm run web -- --port 3000`。没有数据库迁移，不存在数据回滚。
 
 ## 明确不做的事
 

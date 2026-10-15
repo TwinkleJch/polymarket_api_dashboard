@@ -13,7 +13,7 @@ const emit = defineEmits<{ submitted: [] }>();
 
 const side = ref<"BUY" | "SELL">("BUY");
 const kind = ref<"limit" | "market">("market");
-const price = ref("99.9");
+const price = ref("99");
 const quantity = ref("");
 const timeInForce = ref<Draft["timeInForce"]>("FAK");
 const postOnly = ref(false);
@@ -69,12 +69,27 @@ const notice = computed(() => {
 });
 
 const allowedTif = computed(() => (kind.value === "market" ? ["FAK", "FOK"] : ["GTC", "GTD"]));
+/** 市价单的保护价：买入不高于 99¢，卖出不低于 1¢。 */
+const marketPrice = (): string => (side.value === "BUY" ? "99" : "1");
 const amountMode = computed(() => kind.value === "market" && side.value === "BUY");
 const priceLabel = computed(() =>
   kind.value === "market" ? (side.value === "BUY" ? "最高成交价（¢）" : "最低成交价（¢）") : "限价（¢）",
 );
 
 const position = computed(() => account.positions.find((item) => item.tokenId === detail.token));
+
+/** 当前结果还能卖的股数：持仓减去这个结果上未成交的卖出挂单。 */
+const sellable = computed(() => {
+  const held = position.value?.size ?? 0;
+  const reserved = account.orders
+    .filter((order) => order.side === "SELL" && order.tokenId === detail.token)
+    .reduce((sum, order) => sum + Math.max(0, order.originalSize - order.sizeMatched), 0);
+  return Math.max(0, held - reserved);
+});
+
+function fillFraction(fraction: number): void {
+  quantity.value = String(Number((sellable.value * fraction).toFixed(2)));
+}
 
 const estimateValue = computed(() => {
   const qty = Number(quantity.value);
@@ -130,14 +145,14 @@ watch(kind, () => {
   if (!allowedTif.value.includes(timeInForce.value)) timeInForce.value = allowedTif.value[0] as Draft["timeInForce"];
   if (kind.value === "market") {
     postOnly.value = false;
-    price.value = "99.9";
+    price.value = marketPrice();
   }
   priceEdited.value = false;
 });
 
 watch(side, () => {
   priceEdited.value = false;
-  if (kind.value === "market") price.value = "99.9";
+  if (kind.value === "market") price.value = marketPrice();
 });
 
 // 限价单的价格跟着盘口，用户改过之后不再覆盖。市价单的保护价固定不动。
@@ -153,7 +168,7 @@ watch(
 watch(
   () => detail.token,
   () => {
-    price.value = kind.value === "market" ? "99.9" : "";
+    price.value = kind.value === "market" ? marketPrice() : "";
     quantity.value = "";
     priceEdited.value = false;
     error.value = "";
@@ -188,10 +203,11 @@ function showResult(result: OrderResult): void {
   }
   toast((STATUS[result.status ?? ""] ?? result.status ?? "") + " · " + (result.orderId ?? ""));
   quantity.value = "";
-  // 已撮合的记录写入活动接口要几秒，到点再取一次。
-  if (result.status === "matched" || result.status === "delayed") {
-    window.setTimeout(() => emit("submitted"), 4000);
-  }
+  // 成交和挂单占用都要几秒才反映到余额上，到点再重读一次可用现金。
+  window.setTimeout(() => {
+    void connectTrading(false).catch(() => undefined);
+    emit("submitted");
+  }, 4000);
   emit("submitted");
 }
 
@@ -311,7 +327,12 @@ const buy = computed(() => (preview.value?.draft.side ?? side.value) === "BUY");
       </div>
     </label>
     <div class="quick-sizes">
-      <button v-for="size in [5, 10, 50]" :key="size" type="button" @click="quantity = String((Number(quantity) || 0) + size)">+{{ size }}</button>
+      <template v-if="side === 'SELL'">
+        <button v-for="fraction in [0.25, 0.5, 1]" :key="fraction" type="button" @click="fillFraction(fraction)">{{ fraction * 100 }}%</button>
+      </template>
+      <template v-else>
+        <button v-for="size in [5, 10, 50]" :key="size" type="button" @click="quantity = String((Number(quantity) || 0) + size)">+{{ size }}</button>
+      </template>
     </div>
     <label>
       有效方式

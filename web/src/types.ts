@@ -5,7 +5,11 @@ export interface EventItem {
   icon?: string;
   image?: string;
   description?: string;
+  /** 累计成交量。 */
+  volume?: number;
   volume24hr?: number;
+  /** 近一周成交量。 */
+  volume1wk?: number;
   liquidity?: number;
   endDate?: string;
   markets?: Market[];

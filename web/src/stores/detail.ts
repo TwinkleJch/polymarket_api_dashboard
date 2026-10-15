@@ -1,7 +1,7 @@
 import { reactive } from "vue";
 
 import { api } from "../api";
-import { arr } from "../format";
+import { arr, rememberMarket } from "../format";
 import type { Book, Comment, EventItem, Market, PricePoint } from "../types";
 
 export const detail = reactive({
@@ -73,6 +73,21 @@ export function selectMarket(market: Market, tokenId: string | null): void {
   detail.market = market;
   detail.token = token;
   detail.outcome = arr(market.outcomes)[tokens.indexOf(token)] ?? "结果";
+  const event = detail.event;
+  if (event) {
+    const snapshot = (value: unknown): number | null =>
+      Number.isFinite(Number(value)) ? Number(value) : null;
+    rememberMarket({
+      eventSlug: event.slug,
+      eventTitle: event.title,
+      marketId: market.id,
+      volume: snapshot(event.volume),
+      volume24hr: snapshot(event.volume24hr),
+      volume1wk: snapshot(event.volume1wk),
+      liquidity: snapshot(event.liquidity),
+      openedAt: Date.now(),
+    });
+  }
   detail.book = null;
   void loadHistory();
   void loadSnapshot(token);

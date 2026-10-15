@@ -160,6 +160,8 @@ Vue 组件不加 `scoped` 样式。现在的选择器是按全局类名写的，
 
 出问题就改回静态目录，旧页面还在，可以立即退回。
 
+上面这段是切换当时的做法。切换已经完成，`src/web` 和整个 Node 后端都已删除，不再有旧页面可以退回。
+
 ## 风险
 
 按现有代码核对过，不是泛泛的重写风险。严重程度按「会不会下错单、会不会丢钱」排。
@@ -174,15 +176,13 @@ Vue 组件不加 `scoped` 样式。现在的选择器是按全局类名写的，
 
 `OrderTicket` 这一步要连同 `poly:pending-order` 一起搬，并单独验证：提交中刷新、提交超时、worker 不可用，三种都要回到「查看结果」而不是「再下一单」。
 
-### 两个后端的静态文件都要改
+### 静态文件不能再用白名单
 
-FastAPI 在 `backend/app/main.py` 里用 `STATIC_FILES` 白名单只放行五个文件：`/`、`/app.js`、`/style.css`、`/deposit-bnb.png`、`/favicon.svg`，其余路径 404。Node 的 `src/server/index.ts` 有一份同样的白名单。
+FastAPI 在 `backend/app/main.py` 里用 `STATIC_FILES` 白名单只放行五个文件：`/`、`/app.js`、`/style.css`、`/deposit-bnb.png`、`/favicon.svg`，其余路径 404。
 
 Vite 的产物是带哈希的 `assets/index-xxxx.js` 加若干 CSS，白名单一个都匹配不上，页面会是空白。
 
-改法是把 `web/dist` 整个目录作为静态目录，而不是往白名单里加文件名。两处都要改，只改 FastAPI 的话，退回 Node 时页面是空的。`deposit-bnb.png` 和 `favicon.svg` 也要从 `src/web` 拷进 `web/`，否则构建后这两个地址 404。
-
-回退同样两边都要改回。文档里写「改回静态目录即可」只覆盖了 FastAPI。
+改法是把 `web/dist` 整个目录作为静态目录，而不是往白名单里加文件名。`deposit-bnb.png` 和 `favicon.svg` 也要从 `src/web` 拷进 `web/`，否则构建后这两个地址 404。
 
 ### 定时刷新是隐式行为
 
@@ -248,15 +248,13 @@ Vite 开发服务器跑在另一个端口，浏览器的 `Origin` 是 Vite 的�
 
 ### 静态文件改成挂目录，留旧白名单
 
-两处都改，但都不删旧的。
-
 FastAPI 把 `STATIC_FILES` 留着，前面加一条：请求的相对路径落在 `web/dist` 里就返回那个文件，`/` 回 `index.html`。路径先规范化再判断，必须仍在 `web/dist` 之内，拒绝 `..` 跳出目录。没命中的再走原来的白名单，这样 `web/dist` 不存在时旧页面照常可用。
-
-Node 的 `src/server/index.ts` 同样处理，白名单留在后面当兜底。
 
 `deposit-bnb.png` 和 `favicon.svg` 拷进 `web/`，让构建产物里有这两项。切换完成、确认不再回退之后，再删白名单和 `src/web`。
 
-回退就是让 `web/dist` 不被挂上：改回只走白名单，或者把 `web/dist` 移走。两边一起改，不单改一边。
+回退就是让 `web/dist` 不被挂上：改回只走白名单，或者把 `web/dist` 移走。
+
+这段写的是切换期间的安排。Node 后端和 `src/web` 后来已删除，白名单现在只是没有构建产物时的兜底，不再指向另一套页面。
 
 ### 定时刷新集中在一处
 

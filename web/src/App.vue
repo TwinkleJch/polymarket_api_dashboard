@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { onMounted } from "vue";
+import { onBeforeUnmount, onMounted } from "vue";
 
 import { api } from "./api";
 import AppHeader from "./components/AppHeader.vue";
 import SettingsDialog from "./components/SettingsDialog.vue";
 import { usePolling } from "./polling";
 import { loadAccount } from "./stores/account";
-import { connectTrading, loadHeaderFunds, refreshTrading, session, toast } from "./stores/session";
+import { clearToastTimer, connectTrading, loadHeaderFunds, refreshTrading, session, toast } from "./stores/session";
 import { onAccountChanged } from "./stream";
 import { readSaved, save } from "./format";
 import type { OrderResult } from "./types";
@@ -58,6 +58,10 @@ async function recoverPending(): Promise<void> {
 }
 
 usePolling(30000, () => true, () => void loadHeaderFunds());
+
+onBeforeUnmount(() => {
+  clearToastTimer();
+});
 </script>
 
 <template>

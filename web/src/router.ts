@@ -7,22 +7,22 @@ import { subscribe } from "./stream";
 import AccountView from "./views/AccountView.vue";
 import DetailView from "./views/DetailView.vue";
 import DocsView from "./views/DocsView.vue";
-import MarketsView from "./views/MarketsView.vue";
+import HistoryView from "./views/HistoryView.vue";
+import HomeView from "./views/HomeView.vue";
 import TradesView from "./views/TradesView.vue";
 import WalletView from "./views/WalletView.vue";
 
 export const router = createRouter({
   history: createLegacyHashHistory(),
   routes: [
-    { path: "/", redirect: "/markets" },
-    { path: "/markets", component: MarketsView },
-    { path: "/favorites", component: MarketsView },
+    { path: "/", component: HomeView },
+    { path: "/history", component: HistoryView },
     { path: "/event/:slug", component: DetailView },
     { path: "/trades", component: TradesView },
     { path: "/account", component: AccountView },
     { path: "/wallet", component: WalletView },
     { path: "/fees", component: DocsView },
-    { path: "/:pathMatch(.*)*", redirect: "/markets" },
+    { path: "/:pathMatch(.*)*", redirect: "/" },
   ],
   scrollBehavior(to, from) {
     // 同一事件里只换 market 或 token 时不滚动，换事件或换页面才回顶部。

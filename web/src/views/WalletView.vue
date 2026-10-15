@@ -1,11 +1,10 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 
 import DataTable from "../components/DataTable.vue";
 import DepositDialog from "../components/DepositDialog.vue";
 import { date, money, number } from "../format";
-import { account } from "../stores/account";
-import { session } from "../stores/session";
+import { connectTrading, session } from "../stores/session";
 import { loadDeposit, wallet } from "../stores/wallet";
 import type { BridgeTransaction } from "../types";
 
@@ -124,22 +123,19 @@ const totals = computed(() =>
 );
 
 const metrics = computed(() => {
-  const readiness = session.trading?.readiness;
-  const positions = account.positions;
-  const reserved = readiness == null ? null : Math.max(0, readiness.balance - readiness.availableBalance);
-  const positionValue = positions.reduce((sum, position) => sum + Number(position.currentValue ?? 0), 0);
-  const positionCost = positions.reduce((sum, position) => sum + Number(position.totalCost ?? 0), 0);
-  const positionPnl = positions.reduce((sum, position) => sum + Number(position.unrealizedPnl ?? 0), 0);
-  const totalAssets = readiness ? readiness.balance + positionValue : null;
+  const funds = wallet.funds;
+  const positions = wallet.positions;
+  // 总资产和净亏损要现金、持仓两份都在才算得准，缺一份就留空，不拿 0 凑。
+  const totalAssets = funds && positions ? funds.balance + positions.value : null;
   const net = totals.value.in - totals.value.out;
   const netLoss = totalAssets === null ? null : net - totalAssets;
   return [
-    ["现金余额", readiness ? money(readiness.balance) : "未连接"],
-    ["挂单占用", reserved === null ? "未连接" : money(reserved)],
-    ["可用余额", readiness ? money(readiness.availableBalance) : "未连接"],
-    ["持仓市值", money(positionValue)],
-    ["持仓成本", money(positionCost)],
-    ["持仓盈亏", (positionPnl > 0 ? "+" : "") + money(positionPnl)],
+    ["现金余额", funds ? money(funds.balance) : "未连接"],
+    ["挂单占用", funds ? money(funds.reserved) : "未连接"],
+    ["可用余额", funds ? money(funds.available) : "未连接"],
+    ["持仓市值", positions ? money(positions.value) : "—"],
+    ["持仓成本", positions ? money(positions.cost) : "—"],
+    ["持仓盈亏", positions ? (positions.pnl > 0 ? "+" : "") + money(positions.pnl) : "—"],
     ["总资产", totalAssets === null ? "—" : money(totalAssets)],
     ["净入金", money(net)],
     ["净亏损", netLoss === null ? "—" : money(netLoss)],
@@ -148,12 +144,19 @@ const metrics = computed(() => {
 
 function refresh(): void {
   if (!session.config.walletAddress) return;
-  void loadDeposit().then(() => {
+  // 现金余额只在重新连接账户时重读，/api/trading/status 给的是上次的缓存。
+  // 充值到账后点刷新，要先重连一次，再读出入金和持仓，否则现金和总资产还是旧的。
+  const reload = session.trading?.connected
+    ? connectTrading(false).catch(() => undefined).then(() => loadDeposit())
+    : loadDeposit();
+  void reload.then(() => {
     refreshedAt.value = new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
   });
 }
 
-refresh();
+// 钱包地址是页面挂载后才从 /api/config 拿到的。整页刷新时这里第一次
+// 执行地址还是空的，所以要等它出现再加载，否则页面停在空数据上不再更新。
+watch(() => session.config.walletAddress, refresh, { immediate: true });
 </script>
 
 <template>
