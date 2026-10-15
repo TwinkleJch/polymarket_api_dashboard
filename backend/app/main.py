@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import comments, discovery, trading
+from .journal import JournalUnavailable, OrderUnknown
 from .config import get_settings
 from .normalize import activity, book as normalize_book, history as normalize_history, page, position, trade
 from .stream import MarketStream
@@ -208,15 +209,13 @@ async def deposit() -> dict:
     wallet = settings.polymarket_wallet_address
     if not wallet:
         raise HTTPException(400, "尚未设置看盘钱包地址，无法申请入金地址")
-    assets, addresses = await _gather(
+    # 到账查询跟前两个一起发。上游 /status 没有在途转账时直接返回 500，
+    # 而通用重试会把它拖到数秒，所以这里单独发一次、短超时，失败就当没有在途转账。
+    assets, addresses, transactions = await _gather(
         get_json(f"{settings.bridge_url}/supported-assets"),
         post_json(f"{settings.bridge_url}/deposit", {"address": wallet}),
+        _bridge_status(f"{settings.bridge_url}/status/{wallet}"),
     )
-    # 到账查询失败不连累收款地址和支持的资产。上游 /status 会直接返回空的 500。
-    try:
-        transactions = await get_json(f"{settings.bridge_url}/status/{wallet}")
-    except Exception:
-        transactions = {}
     return {
         "assets": assets.get("supportedAssets") or assets,
         "addresses": addresses.get("address") or addresses,
@@ -234,6 +233,15 @@ async def trading_orders() -> list:
     return await trading.orders()
 
 
+@app.get("/api/trading/result")
+async def trading_result(id: str) -> JSONResponse:
+    """一笔提交的结果。还没定论或没有这笔记录时返回 null，前端据此继续核对。"""
+    try:
+        return JSONResponse(trading.result(id))
+    except JournalUnavailable as error:
+        return JSONResponse({"error": str(error)}, status_code=503)
+
+
 @app.post("/api/trading/{method}")
 async def trading_action(method: str, request: Request) -> dict:
     require_mutation(request)
@@ -249,10 +257,15 @@ async def trading_action(method: str, request: Request) -> dict:
             return await trading.confirm(body)
         if method == "cancel":
             return await trading.cancel(body.get("ids") or [])
-        return {"ok": True}
+        preview_id = body.get("id") if isinstance(body, dict) else None
+        if not isinstance(preview_id, str):
+            raise OrderUnknown("没有待核对的订单")
+        return trading.acknowledge(preview_id)
     except trading.OrderRejected as error:
         return JSONResponse({"error": str(error)}, status_code=400)
-    except trading.TradingDisabled as error:
+    except OrderUnknown as error:
+        return JSONResponse({"error": str(error), "code": "order_unknown"}, status_code=409)
+    except (trading.TradingDisabled, JournalUnavailable) as error:
         return JSONResponse({"error": str(error)}, status_code=409)
 
 
@@ -276,6 +289,8 @@ async def market_socket(socket: WebSocket) -> None:
             sockets[socket] = set(tokens)
             await stream.set_tokens(set().union(*sockets.values()))
     except WebSocketDisconnect:
+        pass
+    finally:
         sockets.pop(socket, None)
         await stream.set_tokens(set().union(*sockets.values()) if sockets else set())
 
@@ -335,6 +350,22 @@ async def _send(socket: WebSocket, payload: dict) -> None:
         await socket.send_json(payload)
     except Exception:
         sockets.pop(socket, None)
+
+
+async def _bridge_status(url: str) -> dict:
+    """到账状态。上游没有在途转账时固定返回 500，不重试。"""
+    from .upstream import client
+
+    try:
+        response = await client().get(url, timeout=3.0)
+    except Exception:
+        return {}
+    if response.status_code != 200:
+        return {}
+    try:
+        return response.json()
+    except Exception:
+        return {}
 
 
 async def _gather(*awaitables):
