@@ -43,15 +43,21 @@ async def get_json(url: str, params: dict[str, Any] | None = None) -> Any:
         except httpx.HTTPError as error:
             last_error = error
             if attempt == 3:
-                raise
+                raise httpx.HTTPError(
+                    f"上游请求失败（已重试 4 次）: {type(error).__name__}: {error}"
+                ) from error
             await asyncio.sleep(_backoff(attempt))
             continue
         if response.status_code in (425, 429) or response.status_code >= 500:
             last_error = httpx.HTTPStatusError(
-                "upstream retryable", request=response.request, response=response
+                f"上游返回 {response.status_code}（第 {attempt + 1} 次尝试）",
+                request=response.request,
+                response=response,
             )
             if attempt == 3:
-                response.raise_for_status()
+                raise httpx.HTTPError(
+                    f"上游请求失败（已重试 4 次，最后状态码 {response.status_code}）"
+                ) from last_error
             await asyncio.sleep(_backoff(attempt))
             continue
         response.raise_for_status()

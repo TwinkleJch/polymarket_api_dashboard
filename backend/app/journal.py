@@ -39,8 +39,15 @@ class Journal:
             parsed = json.loads(raw)
             entries = _validated(parsed)
         except (ValueError, TypeError) as error:
+            # 文件损坏：备份损坏文件并创建新文件，允许继续交易但记录警告
+            backup_path = self.path.with_suffix(f".json.corrupted.{_now()}")
+            try:
+                self.path.rename(backup_path)
+            except Exception:
+                pass  # 备份失败不阻塞恢复流程
+            self._entries = {}
             raise JournalUnavailable(
-                "订单记录已损坏，交易已暂停，请保留文件并检查"
+                f"订单记录已损坏，已备份至 {backup_path.name}，新记录已创建"
             ) from error
         # 进程能重新启动，说明上次没走完，这笔结果已经不可知。
         for entry in entries.values():

@@ -17,6 +17,7 @@ class MarketStream:
         self._listeners: list = []
         self._socket = None
         self._task: asyncio.Task | None = None
+        self._backoff = 3.0  # 当前重连延迟，连接成功后重置为 3 秒
 
     def on(self, listener) -> None:
         self._listeners.append(listener)
@@ -63,6 +64,7 @@ class MarketStream:
                 async with websockets.connect(settings.market_ws_url, proxy=None) as socket:
                     self._socket = socket
                     self.connected = True
+                    self._backoff = 3.0  # 连接成功，重置退避
                     self.emit({"kind": "connected"})
                     await self._send_subscription()
                     async for raw in socket:
@@ -73,7 +75,8 @@ class MarketStream:
                 self.connected = False
                 self._socket = None
                 self.emit({"kind": "disconnected"})
-                await asyncio.sleep(3)
+                await asyncio.sleep(self._backoff)
+                self._backoff = min(self._backoff * 2, 60.0)  # 指数退避，上限 60 秒
 
     def _handle(self, raw: str | bytes) -> None:
         try:
