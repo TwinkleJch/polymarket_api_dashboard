@@ -13,14 +13,14 @@
 
 ---
 
-### ❌ P0-2: 预览字典的并发修改风险
+### ✅ P0-2: 预览字典的并发修改风险
 **文件**: `backend/app/trading.py:278-281`  
 **问题**: `_previews` 字典在多请求并发时可能触发 `RuntimeError: dictionary changed size during iteration`  
 **影响**: 偶发崩溃，下单失败  
 **修复**: 
 1. `del` 改为 `pop(key, None)` 
 2. 加 `asyncio.Lock` 保护预览字典操作  
-**状态**: ⏳ 待修复
+**状态**: ✅ 已修复
 
 ---
 

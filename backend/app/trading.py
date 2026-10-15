@@ -4,19 +4,26 @@
 Deposit Wallet 会走签名类型 3，不在这里手写。
 """
 
+import asyncio
 import json
 import time
 import uuid
+from pathlib import Path
 from typing import Any
 
 from .config import Settings, get_settings
+from .journal import Journal, JournalUnavailable, OrderUnknown
 from .normalize import book as normalize_book
 from .upstream import get_json
 
 _client = None
 _readiness: dict[str, Any] | None = None
 _previews: dict[str, dict[str, Any]] = {}
+_preview_lock = asyncio.Lock()
+_journal: Journal | None = None
 PREVIEW_SECONDS = 30
+# 跟仓库里其他本地运行数据放一起，这个目录已在 .gitignore 里。
+JOURNAL_PATH = Path(__file__).resolve().parents[2] / ".local" / "order-journal.json"
 
 
 class TradingDisabled(RuntimeError):
@@ -44,14 +51,30 @@ async def _open():
     return _client
 
 
+def journal() -> Journal:
+    """订单记录只在第一次用到时读取。文件损坏会在这里抛出。"""
+    global _journal
+    if _journal is None:
+        _journal = Journal(JOURNAL_PATH)
+    return _journal
+
+
 def status(settings: Settings) -> dict[str, Any]:
+    # 记录读不出来时照样返回状态，但带上错误，前端据此停用下单。
+    unresolved: list[dict[str, Any]] = []
+    error = None
+    try:
+        unresolved = journal().unresolved()
+    except JournalUnavailable as failure:
+        error = str(failure)
     return {
         "configured": bool(settings.polymarket_signer_private_key),
         "enabled": settings.polymarket_enable_trading,
         "connected": _client is not None,
         "account": None,
         "readiness": _readiness,
-        "error": None,
+        "unresolved": unresolved,
+        "error": error,
     }
 
 
@@ -62,9 +85,16 @@ async def connect() -> dict[str, Any]:
     open_orders = await _collect(trading.list_open_orders())
     # 余额是最小单位的整数，pUSD 是 6 位小数。
     cash = round(balance.balance / 1_000_000, 6)
+    # 买入挂单还没成交的部分已经占用现金，可用要扣掉，和预览时的口径一致。
+    reserved = sum(
+        max(0.0, _amount(row.original_size) - _amount(row.size_matched))
+        * _amount(row.price)
+        for row in open_orders
+        if row.side == "BUY"
+    )
     _readiness = {
         "balance": cash,
-        "availableBalance": cash,
+        "availableBalance": round(max(0.0, cash - reserved), 6),
         "collateralApproved": True,
         "openOrders": len(open_orders or []),
         "regionBlocked": False,
@@ -248,9 +278,10 @@ async def _inventory(trading, token_id: str):
 
 
 def _drop_expired(now: float) -> None:
+    """清理过期预览。调用方必须已持有 _preview_lock。"""
     expired = [key for key, item in _previews.items() if item["expiresAt"] <= now]
     for key in expired:
-        del _previews[key]
+        _previews.pop(key, None)
 
 
 async def preview(raw: dict[str, Any]) -> dict[str, Any]:
@@ -315,32 +346,54 @@ async def preview(raw: dict[str, Any]) -> dict[str, Any]:
         raise OrderRejected("当前盘口无法完全成交，请调整数量或价格保护")
     outcomes = _json_list(market.get("outcomes"))
     now = time.time()
-    _drop_expired(now)
-    if len(_previews) >= 100:
-        raise OrderRejected("预览请求过多，请稍后重试")
-    preview_id = uuid.uuid4().hex
-    result = {
-        "id": preview_id,
-        "draft": draft,
-        "wallet": settings.polymarket_wallet_address,
-        "title": market.get("question") or "",
-        "outcome": outcomes[token_index] if token_index < len(outcomes) else "",
-        "expiresAt": now + PREVIEW_SECONDS,
-        "estimate": estimate,
-        "balance": round(balance, 6),
-        "availableShares": round(available, 6),
-    }
-    _previews[preview_id] = result
+    async with _preview_lock:
+        _drop_expired(now)
+        if len(_previews) >= 100:
+            raise OrderRejected("预览请求过多，请稍后重试")
+        preview_id = uuid.uuid4().hex
+        result = {
+            "id": preview_id,
+            "draft": draft,
+            "wallet": settings.polymarket_wallet_address,
+            "title": market.get("question") or "",
+            "outcome": outcomes[token_index] if token_index < len(outcomes) else "",
+            "expiresAt": now + PREVIEW_SECONDS,
+            "estimate": estimate,
+            "balance": round(balance, 6),
+            "availableShares": round(available, 6),
+        }
+        _previews[preview_id] = result
     return result
 
 
 async def confirm(body: dict[str, Any]) -> dict[str, Any]:
     preview_id = body.get("id") if isinstance(body, dict) else None
-    stored = _previews.get(preview_id) if isinstance(preview_id, str) else None
-    if stored is None or stored["expiresAt"] <= time.time():
+    if not isinstance(preview_id, str):
         raise OrderRejected("预览已过期，请重新预览")
-    draft = stored["draft"]
+    # 这笔之前提交过就不再提交一次：有定论的把当时的结果返回，没定论的拒绝。
+    previous = journal().get(preview_id)
+    if previous is not None:
+        return previous
+    async with _preview_lock:
+        stored = _previews.get(preview_id)
+        if stored is None or stored["expiresAt"] <= time.time():
+            raise OrderRejected("预览已过期，请重新预览")
+        draft = stored["draft"]
     trading = await _open()
+    # 先落盘再提交。落盘失败时 journal 会抛出，订单不会送出。
+    journal().reserve(preview_id)
+    try:
+        result = await _submit(trading, draft)
+    except Exception:
+        journal().unknown(preview_id)
+        raise
+    async with _preview_lock:
+        _previews.pop(preview_id, None)
+    journal().finish(preview_id, result)
+    return result
+
+
+async def _submit(trading, draft: dict[str, Any]) -> dict[str, Any]:
     if draft["kind"] == "market":
         order = (
             {
@@ -370,8 +423,21 @@ async def confirm(body: dict[str, Any]) -> dict[str, Any]:
             post_only=draft["postOnly"],
             expiration=draft["expiration"],
         )
-    del _previews[preview_id]
     return _response(await trading.post_order(signed))
+
+
+def result(preview_id: str) -> dict[str, Any] | None:
+    """给前端回看一笔提交的结果。没有记录或还没定论时返回空。"""
+    try:
+        return journal().get(preview_id)
+    except OrderUnknown:
+        return None
+
+
+def acknowledge(preview_id: str) -> dict[str, Any]:
+    """人工核对后关闭这笔确认请求，只解除锁定，不撤单也不重新下单。"""
+    journal().acknowledge(preview_id)
+    return status(get_settings())
 
 
 async def cancel(ids: list[str]) -> dict[str, Any]:
