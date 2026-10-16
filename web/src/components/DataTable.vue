@@ -1,5 +1,15 @@
 <script setup lang="ts">
-defineProps<{ headers: string[]; empty?: string; error?: string; loading?: boolean }>();
+type HeaderConfig = string | { label: string; align?: 'left' | 'right' | 'center' };
+
+defineProps<{ headers: HeaderConfig[]; empty?: string; error?: string; loading?: boolean }>();
+
+function getLabel(header: HeaderConfig): string {
+  return typeof header === 'string' ? header : header.label;
+}
+
+function getAlign(header: HeaderConfig): string | undefined {
+  return typeof header === 'string' ? undefined : header.align;
+}
 </script>
 
 <template>
@@ -10,7 +20,9 @@ defineProps<{ headers: string[]; empty?: string; error?: string; loading?: boole
     <table>
       <thead>
         <tr>
-          <th v-for="header in headers" :key="header">{{ header }}</th>
+          <th v-for="(header, index) in headers" :key="index" :class="getAlign(header) ? `align-${getAlign(header)}` : undefined">
+            {{ getLabel(header) }}
+          </th>
         </tr>
       </thead>
       <tbody>

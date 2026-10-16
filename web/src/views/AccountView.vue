@@ -11,6 +11,17 @@ import { account, loadAccount, loadActivity, loadOrders, orderTitle } from "../s
 import { connectTrading, session, toast } from "../stores/session";
 import type { Order, TradingStatus } from "../types";
 
+const orderColumns = [
+  { title: "市场 / 结果", key: "market", dataIndex: "market" },
+  { title: "方向", key: "side", dataIndex: "side", width: 80 },
+  { title: "价格", key: "price", dataIndex: "price", align: "right" as const, width: 100 },
+  { title: "数量 / 已成交", key: "size", dataIndex: "size", align: "right" as const, width: 150 },
+  { title: "类型", key: "orderType", dataIndex: "orderType", width: 80 },
+  { title: "下单时间", key: "createdAt", dataIndex: "createdAt", width: 120 },
+  { title: "失效时间", key: "expiresAt", dataIndex: "expiresAt", width: 120 },
+  { title: "操作", key: "action", dataIndex: "action", width: 80 },
+];
+
 const PAGE = 20;
 const page = ref(0);
 const history = ref<"activity" | "redeemable">("activity");
@@ -136,25 +147,47 @@ usePolling(30000, () => true, () => void loadAccount());
         <button class="quiet danger" @click="askCancel(account.orders)">撤销当前列表挂单</button>
       </div>
       <p class="inline-note">仅显示当前签名账户的订单；官网或其他 Session Key 的挂单可能不在此列表中。</p>
-      <DataTable
-        :headers="['市场 / 结果', '方向', '价格', '数量 / 已成交', '类型', '下单时间', '失效时间', '操作']"
-        :error="account.ordersError"
-        :empty="account.orders.length ? '' : '暂无挂单'"
+
+      <div v-if="account.ordersError" class="error">{{ account.ordersError }}</div>
+      <a-table
+        v-else
+        :columns="orderColumns"
+        :data-source="account.orders"
+        :pagination="false"
+        :locale="{ emptyText: '暂无挂单' }"
+        row-key="id"
+        size="small"
       >
-        <tr v-for="order in account.orders" :key="order.id">
-          <td>
-            <div>{{ orderTitle(order) || "—" }}</div>
-            <div class="muted">{{ outcomeLabel(order.outcome, session.locale) }}</div>
-          </td>
-          <td :class="order.side === 'BUY' ? 'up' : 'down'">{{ order.side === "BUY" ? "买入" : "卖出" }}</td>
-          <td class="num">{{ cents(order.price) }}</td>
-          <td class="num">{{ number(order.originalSize) }} / {{ number(order.sizeMatched) }}</td>
-          <td>{{ order.orderType }}</td>
-          <td>{{ date(order.createdAt) }}</td>
-          <td>{{ order.orderType === "GTC" || !order.expiresAt ? "—" : date(order.expiresAt) }}</td>
-          <td><button class="danger" @click="askCancel([order])">撤单</button></td>
-        </tr>
-      </DataTable>
+        <template #bodyCell="{ column, record }">
+          <template v-if="column.key === 'market'">
+            <div>{{ orderTitle(record) || "—" }}</div>
+            <div class="muted">{{ outcomeLabel(record.outcome, session.locale) }}</div>
+          </template>
+          <template v-else-if="column.key === 'side'">
+            <span :class="record.side === 'BUY' ? 'up' : 'down'">
+              {{ record.side === "BUY" ? "买入" : "卖出" }}
+            </span>
+          </template>
+          <template v-else-if="column.key === 'price'">
+            {{ cents(record.price) }}
+          </template>
+          <template v-else-if="column.key === 'size'">
+            {{ number(record.originalSize) }} / {{ number(record.sizeMatched) }}
+          </template>
+          <template v-else-if="column.key === 'orderType'">
+            {{ record.orderType }}
+          </template>
+          <template v-else-if="column.key === 'createdAt'">
+            {{ date(record.createdAt) }}
+          </template>
+          <template v-else-if="column.key === 'expiresAt'">
+            {{ record.orderType === "GTC" || !record.expiresAt ? "—" : date(record.expiresAt) }}
+          </template>
+          <template v-else-if="column.key === 'action'">
+            <button class="danger" @click="askCancel([record])">撤单</button>
+          </template>
+        </template>
+      </a-table>
       <div v-for="entry in session.trading?.unresolved ?? []" :key="entry.id" class="error">
         <p>有一笔订单结果不确定（{{ date(entry.at / 1000) }}）。请核对本终端与官网的挂单、成交和持仓。</p>
         <button @click="acknowledgeId = entry.id; acknowledgeError = ''; acknowledgeOpen = true">我已核对这笔订单</button>
