@@ -4,7 +4,8 @@ import { computed, ref } from "vue";
 import { post } from "../api";
 import DialogShell from "../components/DialogShell.vue";
 import PositionTable from "../components/PositionTable.vue";
-import { cents, date, money, number, outcomeLabel, save } from "../format";
+import OutcomeTag from "../components/OutcomeTag.vue";
+import { cents, date, money, number, save } from "../format";
 import { usePolling } from "../polling";
 import { account, loadAccount, loadActivity, loadOrders, orderTitle } from "../stores/account";
 import { connectTrading, session, toast } from "../stores/session";
@@ -174,7 +175,7 @@ usePolling(30000, () => true, () => void loadAccount());
         <template #bodyCell="{ column, record }">
           <template v-if="column.key === 'market'">
             <div>{{ orderTitle(record) || "—" }}</div>
-            <div class="muted">{{ outcomeLabel(record.outcome, session.locale) }}</div>
+            <div><OutcomeTag :outcome="record.outcome" /></div>
           </template>
           <template v-else-if="column.key === 'side'">
             <span :class="record.side === 'BUY' ? 'up' : 'down'">
@@ -230,7 +231,7 @@ usePolling(30000, () => true, () => void loadAccount());
         >
           <template #bodyCell="{ column, record }">
             <template v-if="column.key === 'time'">{{ date(record.timestamp) }}</template>
-            <template v-else-if="column.key === 'outcome'">{{ outcomeLabel(record.outcome, session.locale) }}</template>
+            <template v-else-if="column.key === 'outcome'"><OutcomeTag :outcome="record.outcome" /></template>
             <template v-else-if="column.key === 'size'">{{ number(record.size) }}</template>
             <template v-else-if="column.key === 'price'">{{ record.price ? cents(record.price) : "—" }}</template>
             <template v-else-if="column.key === 'usdcSize'">{{ money(record.usdcSize) }}</template>

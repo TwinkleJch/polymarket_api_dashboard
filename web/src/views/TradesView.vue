@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { ref } from "vue";
 
-import { cents, date, number, outcomeLabel } from "../format";
+import OutcomeTag from "../components/OutcomeTag.vue";
+import { cents, date, number } from "../format";
 import { usePolling } from "../polling";
 import { account, loadTrades } from "../stores/account";
-import { session } from "../stores/session";
 
 const browsing = ref(false);
 const refreshedAt = ref("");
@@ -61,7 +61,7 @@ usePolling(10000, () => !browsing.value, () => void loadTrades(true));
     >
       <template #bodyCell="{ column, record }">
         <template v-if="column.key === 'time'">{{ date(record.timestamp) }}</template>
-        <template v-else-if="column.key === 'outcome'">{{ outcomeLabel(record.outcome, session.locale) }}</template>
+        <template v-else-if="column.key === 'outcome'"><OutcomeTag :outcome="record.outcome" /></template>
         <template v-else-if="column.key === 'side'">
           <span :class="record.side === 'BUY' ? 'up' : 'down'">{{ record.side === "BUY" ? "买入" : "卖出" }}</span>
         </template>

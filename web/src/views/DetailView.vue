@@ -3,6 +3,7 @@ import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import CommentList from "../components/CommentList.vue";
+import OutcomeTag from "../components/OutcomeTag.vue";
 import OrderBook from "../components/OrderBook.vue";
 import OrderTicket from "../components/OrderTicket.vue";
 import PositionTable from "../components/PositionTable.vue";
@@ -284,7 +285,7 @@ watch(
         <template #bodyCell="{ column, record }">
           <template v-if="column.key === 'market'">
             <div>{{ orderTitle(record) || "—" }}</div>
-            <div class="muted">{{ outcomeLabel(record.outcome, session.locale) }}</div>
+            <div><OutcomeTag :outcome="record.outcome" /></div>
           </template>
           <template v-else-if="column.key === 'side'">
             <span :class="record.side === 'BUY' ? 'up' : 'down'">{{ record.side === "BUY" ? "买入" : "卖出" }}</span>
@@ -306,7 +307,7 @@ watch(
       >
         <template #bodyCell="{ column, record }">
           <template v-if="column.key === 'time'">{{ date(record.timestamp) }}</template>
-          <template v-else-if="column.key === 'outcome'">{{ outcomeLabel(record.outcome, session.locale) }}</template>
+          <template v-else-if="column.key === 'outcome'"><OutcomeTag :outcome="record.outcome" /></template>
           <template v-else-if="column.key === 'size'">{{ number(record.size) }}</template>
           <template v-else-if="column.key === 'price'">{{ record.price ? cents(record.price) : "—" }}</template>
           <template v-else-if="column.key === 'usdcSize'">{{ money(record.usdcSize) }}</template>

@@ -2,7 +2,8 @@
 import { useRouter } from "vue-router";
 
 import { api } from "../api";
-import { arr, cents, money, number, outcomeLabel, sideClass } from "../format";
+import { arr, cents, money, number } from "../format";
+import OutcomeTag from "./OutcomeTag.vue";
 import { session, toast } from "../stores/session";
 import type { Market, Position } from "../types";
 
@@ -79,7 +80,7 @@ async function open(position: Position): Promise<void> {
     <template #bodyCell="{ column, record }">
       <template v-if="column.key === 'market'">
         <span class="position-market">
-          <span :class="'position-side ' + sideClass(record.outcome)">{{ outcomeLabel(record.outcome, session.locale) }}</span>
+          <OutcomeTag :outcome="record.outcome" />
           <a href="#account" @click.prevent="open(record)">{{ record.title }}</a>
         </span>
       </template>
