@@ -174,8 +174,10 @@ usePolling(30000, () => true, () => void loadAccount());
       >
         <template #bodyCell="{ column, record }">
           <template v-if="column.key === 'market'">
-            <div>{{ orderTitle(record) || "—" }}</div>
-            <div><OutcomeTag :outcome="record.outcome" /></div>
+            <span class="position-market">
+              <OutcomeTag :outcome="record.outcome" />
+              <span>{{ orderTitle(record) || "—" }}</span>
+            </span>
           </template>
           <template v-else-if="column.key === 'side'">
             <span :class="record.side === 'BUY' ? 'up' : 'down'">
