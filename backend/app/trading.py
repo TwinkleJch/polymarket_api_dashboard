@@ -442,7 +442,7 @@ def acknowledge(preview_id: str) -> dict[str, Any]:
 
 async def cancel(ids: list[str]) -> dict[str, Any]:
     trading = await _open()
-    result = await trading.cancel_orders(ids)
+    result = await trading.cancel_orders(order_ids=ids)
     return result if isinstance(result, dict) else {"canceled": ids}
 
 
