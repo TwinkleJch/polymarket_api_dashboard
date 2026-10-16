@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { ref } from "vue";
 
-import DataTable from "../components/DataTable.vue";
 import { cents, date, number, outcomeLabel } from "../format";
 import { usePolling } from "../polling";
 import { account, loadTrades } from "../stores/account";
@@ -9,6 +8,19 @@ import { session } from "../stores/session";
 
 const browsing = ref(false);
 const refreshedAt = ref("");
+
+const tradeColumns = [
+  { title: "时间", key: "time", width: 140 },
+  { title: "市场", key: "title", dataIndex: "title" },
+  { title: "结果", key: "outcome", width: 90 },
+  { title: "方向", key: "side", width: 80 },
+  { title: "价格", key: "price", align: "right" as const, width: 100 },
+  { title: "数量", key: "size", align: "right" as const, width: 120 },
+];
+
+function tradeKey(record: { timestamp: number; conditionId?: string; price: number; size: number }): string {
+  return (record.conditionId ?? "") + "|" + record.timestamp + "|" + record.price + "|" + record.size;
+}
 
 function refresh(): void {
   browsing.value = false;
@@ -37,20 +49,26 @@ usePolling(10000, () => !browsing.value, () => void loadTrades(true));
       <button class="quiet" @click="refresh">刷新<span class="refresh-time">{{ refreshedAt }}</span></button>
     </div>
     <p class="inline-note">每 10 秒更新最新成交。浏览历史时暂停自动刷新。</p>
-    <DataTable
-      :headers="['时间', '市场', '结果', '方向', '价格', '数量']"
-      :error="account.tradesError"
-      :empty="account.trades.length ? '' : '暂无成交'"
+    <div v-if="account.tradesError" class="error">{{ account.tradesError }}</div>
+    <a-table
+      v-else
+      :columns="tradeColumns"
+      :data-source="account.trades"
+      :pagination="false"
+      :locale="{ emptyText: '暂无成交' }"
+      :row-key="tradeKey"
+      size="small"
     >
-      <tr v-for="(trade, index) in account.trades" :key="index">
-        <td>{{ date(trade.timestamp) }}</td>
-        <td>{{ trade.title }}</td>
-        <td>{{ outcomeLabel(trade.outcome, session.locale) }}</td>
-        <td :class="trade.side === 'BUY' ? 'up' : 'down'">{{ trade.side === "BUY" ? "买入" : "卖出" }}</td>
-        <td class="num">{{ cents(trade.price) }}</td>
-        <td class="num">{{ number(trade.size) }}</td>
-      </tr>
-    </DataTable>
+      <template #bodyCell="{ column, record }">
+        <template v-if="column.key === 'time'">{{ date(record.timestamp) }}</template>
+        <template v-else-if="column.key === 'outcome'">{{ outcomeLabel(record.outcome, session.locale) }}</template>
+        <template v-else-if="column.key === 'side'">
+          <span :class="record.side === 'BUY' ? 'up' : 'down'">{{ record.side === "BUY" ? "买入" : "卖出" }}</span>
+        </template>
+        <template v-else-if="column.key === 'price'">{{ cents(record.price) }}</template>
+        <template v-else-if="column.key === 'size'">{{ number(record.size) }}</template>
+      </template>
+    </a-table>
     <button v-if="account.tradesCursor" @click="more">更多成交</button>
   </section>
 </template>

@@ -7,9 +7,22 @@ defineProps<{ items: RecentMarket[] }>();
 
 const router = useRouter();
 
+const columns = [
+  { title: "市场", key: "market" },
+  { title: "累计成交量", key: "volume", align: "right" as const, width: 130 },
+  { title: "24h 成交量", key: "volume24hr", align: "right" as const, width: 130 },
+  { title: "一周成交量", key: "volume1wk", align: "right" as const, width: 130 },
+  { title: "流动性", key: "liquidity", align: "right" as const, width: 120 },
+  { title: "打开时间", key: "openedAt", width: 130 },
+];
+
 function open(item: RecentMarket): void {
   const params = new URLSearchParams({ market: item.marketId });
   void router.push("/event/" + encodeURIComponent(item.eventSlug) + "?" + params);
+}
+
+function usd(value: number | null): string {
+  return value === null ? "—" : "$" + compact(value);
 }
 
 function when(timestamp: number): string {
@@ -24,30 +37,24 @@ function when(timestamp: number): string {
 
 <template>
   <p v-if="!items.length" class="inline-note">还没有打开过市场。粘贴一个链接后，这里会留下记录。</p>
-  <div v-else class="table-wrap">
-    <table class="positions">
-      <thead>
-        <tr>
-          <th>市场</th>
-          <th>累计成交量</th>
-          <th>24h 成交量</th>
-          <th>一周成交量</th>
-          <th>流动性</th>
-          <th>打开时间</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="item in items" :key="item.eventSlug">
-          <td class="position-market">
-            <a href="#" @click.prevent="open(item)">{{ item.eventTitle }}</a>
-          </td>
-          <td>{{ item.volume === null ? "—" : "$" + compact(item.volume) }}</td>
-          <td>{{ item.volume24hr === null ? "—" : "$" + compact(item.volume24hr) }}</td>
-          <td>{{ item.volume1wk === null ? "—" : "$" + compact(item.volume1wk) }}</td>
-          <td>{{ item.liquidity === null ? "—" : "$" + compact(item.liquidity) }}</td>
-          <td>{{ when(item.openedAt) }}</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
+  <a-table
+    v-else
+    class="positions"
+    :columns="columns"
+    :data-source="items"
+    :pagination="false"
+    row-key="eventSlug"
+    size="small"
+  >
+    <template #bodyCell="{ column, record }">
+      <template v-if="column.key === 'market'">
+        <a href="#" @click.prevent="open(record)">{{ record.eventTitle }}</a>
+      </template>
+      <template v-else-if="column.key === 'volume'">{{ usd(record.volume) }}</template>
+      <template v-else-if="column.key === 'volume24hr'">{{ usd(record.volume24hr) }}</template>
+      <template v-else-if="column.key === 'volume1wk'">{{ usd(record.volume1wk) }}</template>
+      <template v-else-if="column.key === 'liquidity'">{{ usd(record.liquidity) }}</template>
+      <template v-else-if="column.key === 'openedAt'">{{ when(record.openedAt) }}</template>
+    </template>
+  </a-table>
 </template>

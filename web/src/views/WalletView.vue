@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 
-import DataTable from "../components/DataTable.vue";
 import DepositDialog from "../components/DepositDialog.vue";
 import { date, money, number } from "../format";
 import { connectTrading, session } from "../stores/session";
@@ -10,6 +9,16 @@ import type { BridgeTransaction } from "../types";
 
 const open = ref(false);
 const refreshedAt = ref("");
+
+const transferColumns = [
+  { title: "时间", key: "time", width: 140 },
+  { title: "方向", key: "direction", width: 80 },
+  { title: "转出", key: "sent", align: "right" as const, width: 130 },
+  { title: "到账", key: "received", align: "right" as const, width: 130 },
+  { title: "费用", key: "fee", align: "right" as const, width: 120 },
+  { title: "费率", key: "rate", align: "right" as const, width: 90 },
+  { title: "状态", key: "status", width: 120 },
+];
 
 const POLYGON = "137";
 const STATUS: Record<string, string> = {
@@ -20,6 +29,10 @@ const STATUS: Record<string, string> = {
   COMPLETED: "已完成",
   FAILED: "失败",
 };
+
+function transferKey(record: { timestamp?: number; type: string; status: string; sentAmount: number | null }): string {
+  return record.type + "|" + (record.timestamp ?? 0) + "|" + record.status + "|" + record.sentAmount;
+}
 
 interface BridgeRow {
   time?: number;
@@ -191,21 +204,28 @@ watch(() => session.config.walletAddress, refresh, { immediate: true });
           </div>
         </div>
         <p v-if="!history.length" class="inline-note">还没有出入金记录。</p>
-        <DataTable v-else :headers="['时间', '方向', '转出', '到账', '费用', '费率', '状态']">
-          <tr v-for="(item, index) in history" :key="index">
-            <td>{{ item.timestamp ? date(item.timestamp) : "—" }}</td>
-            <td>{{ item.type === "WITHDRAWAL" ? "出金" : "入金" }}</td>
-            <td class="num">{{ item.sentAmount === null ? "—" : money(item.sentAmount) }}</td>
-            <td class="num">{{ item.usdcSize === null ? "确认中" : money(item.usdcSize) }}</td>
-            <td class="num">{{ feeOf(item) === null ? "—" : money(feeOf(item)) }}</td>
-            <td class="num">{{ feeOf(item) === null || !item.sentAmount ? "—" : number((feeOf(item)! / item.sentAmount) * 100, 2) + "%" }}</td>
-            <td>
-              <span :class="'status ' + (item.status === 'FAILED' ? 'down' : item.pending ? 'warn' : 'up')">
-                {{ item.pending ? (STATUS[item.status] ?? item.status) : "已入账" }}
+        <a-table
+          v-else
+          :columns="transferColumns"
+          :data-source="history"
+          :pagination="false"
+          :row-key="transferKey"
+          size="small"
+        >
+          <template #bodyCell="{ column, record }">
+            <template v-if="column.key === 'time'">{{ record.timestamp ? date(record.timestamp) : "—" }}</template>
+            <template v-else-if="column.key === 'direction'">{{ record.type === "WITHDRAWAL" ? "出金" : "入金" }}</template>
+            <template v-else-if="column.key === 'sent'">{{ record.sentAmount === null ? "—" : money(record.sentAmount) }}</template>
+            <template v-else-if="column.key === 'received'">{{ record.usdcSize === null ? "确认中" : money(record.usdcSize) }}</template>
+            <template v-else-if="column.key === 'fee'">{{ feeOf(record) === null ? "—" : money(feeOf(record)) }}</template>
+            <template v-else-if="column.key === 'rate'">{{ feeOf(record) === null || !record.sentAmount ? "—" : number((feeOf(record)! / record.sentAmount) * 100, 2) + "%" }}</template>
+            <template v-else-if="column.key === 'status'">
+              <span :class="'status ' + (record.status === 'FAILED' ? 'down' : record.pending ? 'warn' : 'up')">
+                {{ record.pending ? (STATUS[record.status] ?? record.status) : "已入账" }}
               </span>
-            </td>
-          </tr>
-        </DataTable>
+            </template>
+          </template>
+        </a-table>
       </section>
     </template>
 

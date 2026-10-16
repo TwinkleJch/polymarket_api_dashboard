@@ -2,7 +2,6 @@
 import { computed, ref } from "vue";
 
 import { post } from "../api";
-import DataTable from "../components/DataTable.vue";
 import DialogShell from "../components/DialogShell.vue";
 import PositionTable from "../components/PositionTable.vue";
 import { cents, date, money, number, outcomeLabel, save } from "../format";
@@ -20,6 +19,16 @@ const orderColumns = [
   { title: "下单时间", key: "createdAt", dataIndex: "createdAt", width: 120 },
   { title: "失效时间", key: "expiresAt", dataIndex: "expiresAt", width: 120 },
   { title: "操作", key: "action", dataIndex: "action", width: 80 },
+];
+
+const activityColumns = [
+  { title: "时间", key: "time", width: 140 },
+  { title: "类型", key: "type", dataIndex: "type", width: 110 },
+  { title: "市场", key: "title", dataIndex: "title" },
+  { title: "结果", key: "outcome", width: 90 },
+  { title: "数量", key: "size", align: "right" as const, width: 120 },
+  { title: "均价", key: "price", align: "right" as const, width: 100 },
+  { title: "金额", key: "usdcSize", align: "right" as const, width: 120 },
 ];
 
 const PAGE = 20;
@@ -48,6 +57,10 @@ const summary = computed(() => {
     ["未实现盈亏", money(sum("unrealizedPnl"))],
   ];
 });
+
+function activityKey(record: { timestamp: number; conditionId?: string; type: string }): string {
+  return record.type + "|" + record.timestamp + "|" + (record.conditionId ?? "");
+}
 
 function refresh(): void {
   void Promise.all([
@@ -205,17 +218,24 @@ usePolling(30000, () => true, () => void loadAccount());
         <PositionTable :positions="account.redeemable" :error="account.error" />
       </div>
       <div v-else>
-        <DataTable :headers="['时间', '类型', '市场', '结果', '数量', '均价', '金额']" :error="account.activityError" :empty="visible.length ? '' : '暂无账户活动'">
-          <tr v-for="(item, index) in slice" :key="index">
-            <td>{{ date(item.timestamp) }}</td>
-            <td>{{ item.type }}</td>
-            <td>{{ item.title }}</td>
-            <td>{{ outcomeLabel(item.outcome, session.locale) }}</td>
-            <td class="num">{{ number(item.size) }}</td>
-            <td class="num">{{ item.price ? cents(item.price) : "—" }}</td>
-            <td class="num">{{ money(item.usdcSize) }}</td>
-          </tr>
-        </DataTable>
+        <div v-if="account.activityError" class="error">{{ account.activityError }}</div>
+        <a-table
+          v-else
+          :columns="activityColumns"
+          :data-source="slice"
+          :pagination="false"
+          :locale="{ emptyText: '暂无账户活动' }"
+          :row-key="activityKey"
+          size="small"
+        >
+          <template #bodyCell="{ column, record }">
+            <template v-if="column.key === 'time'">{{ date(record.timestamp) }}</template>
+            <template v-else-if="column.key === 'outcome'">{{ outcomeLabel(record.outcome, session.locale) }}</template>
+            <template v-else-if="column.key === 'size'">{{ number(record.size) }}</template>
+            <template v-else-if="column.key === 'price'">{{ record.price ? cents(record.price) : "—" }}</template>
+            <template v-else-if="column.key === 'usdcSize'">{{ money(record.usdcSize) }}</template>
+          </template>
+        </a-table>
         <div class="pager">
           <button class="quiet" :disabled="page === 0" @click="page--">上一页</button>
           <span class="muted">{{ Math.min(page, pages - 1) + 1 }} / {{ pages }}</span>

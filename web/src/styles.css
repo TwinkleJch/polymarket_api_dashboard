@@ -1887,17 +1887,3 @@ button .refresh-time {
     width: 100%;
   }
 }
-
-/* DataTable 列对齐类 */
-th.align-left,
-td.align-left {
-  text-align: left;
-}
-th.align-right,
-td.align-right {
-  text-align: right;
-}
-th.align-center,
-td.align-center {
-  text-align: center;
-}

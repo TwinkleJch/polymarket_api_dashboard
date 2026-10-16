@@ -7,7 +7,6 @@ import OrderBook from "../components/OrderBook.vue";
 import OrderTicket from "../components/OrderTicket.vue";
 import PositionTable from "../components/PositionTable.vue";
 import PriceChart from "../components/PriceChart.vue";
-import DataTable from "../components/DataTable.vue";
 import { arr, cents, compact, date, marketLabel, money, number, outcomeLabel, pct, safeUrl } from "../format";
 import { usePolling } from "../polling";
 import { account, loadAccount, loadActivity, loadOrders, orderTitle } from "../stores/account";
@@ -103,6 +102,25 @@ const marketActivity = computed(() =>
   account.activity.filter((item) => item.type !== "YIELD" && item.conditionId && item.conditionId === detail.market?.conditionId),
 );
 
+const marketOrderColumns = [
+  { title: "市场 / 结果", key: "market" },
+  { title: "方向", key: "side", width: 80 },
+  { title: "价格", key: "price", align: "right" as const, width: 100 },
+  { title: "数量 / 已成交", key: "size", align: "right" as const, width: 150 },
+  { title: "类型", key: "orderType", dataIndex: "orderType", width: 80 },
+  { title: "下单时间", key: "createdAt", width: 140 },
+  { title: "失效时间", key: "expiresAt", width: 140 },
+];
+
+const marketActivityColumns = [
+  { title: "时间", key: "time", width: 140 },
+  { title: "类型", key: "type", dataIndex: "type", width: 110 },
+  { title: "结果", key: "outcome", width: 90 },
+  { title: "数量", key: "size", align: "right" as const, width: 120 },
+  { title: "均价", key: "price", align: "right" as const, width: 100 },
+  { title: "金额", key: "usdcSize", align: "right" as const, width: 120 },
+];
+
 const INTERVALS = [
   ["1h", "1H"],
   ["6h", "6H"],
@@ -111,6 +129,10 @@ const INTERVALS = [
   ["1m", "1M"],
   ["max", "全部"],
 ];
+
+function activityKey(record: { timestamp: number; type: string }): string {
+  return record.type + "|" + record.timestamp;
+}
 
 function refresh(): void {
   void Promise.all([loadAccount(), loadOrders(Boolean(session.trading?.connected)), loadActivity(true)]).then(() => {
@@ -249,35 +271,47 @@ watch(
         <button class="quiet" @click="refresh">刷新<span class="refresh-time">{{ refreshedAt }}</span></button>
       </div>
       <PositionTable :positions="marketPositions" :error="account.error" empty-text="这个市场暂无持仓" />
-      <DataTable
-        :headers="['市场 / 结果', '方向', '价格', '数量 / 已成交', '类型', '下单时间', '失效时间']"
-        :error="account.ordersError"
-        :empty="marketOrders.length ? '' : '暂无挂单'"
+      <div v-if="account.ordersError" class="error">{{ account.ordersError }}</div>
+      <a-table
+        v-else
+        :columns="marketOrderColumns"
+        :data-source="marketOrders"
+        :pagination="false"
+        :locale="{ emptyText: '暂无挂单' }"
+        row-key="id"
+        size="small"
       >
-        <tr v-for="order in marketOrders" :key="order.id">
-          <td>
-            <div>{{ orderTitle(order) || "—" }}</div>
-            <div class="muted">{{ outcomeLabel(order.outcome, session.locale) }}</div>
-          </td>
-          <td :class="order.side === 'BUY' ? 'up' : 'down'">{{ order.side === "BUY" ? "买入" : "卖出" }}</td>
-          <td class="num">{{ cents(order.price) }}</td>
-          <td class="num">{{ number(order.originalSize) }} / {{ number(order.sizeMatched) }}</td>
-          <td>{{ order.orderType }}</td>
-          <td>{{ date(order.createdAt) }}</td>
-          <td>{{ order.orderType === "GTC" || !order.expiresAt ? "—" : date(order.expiresAt) }}</td>
-        </tr>
-      </DataTable>
+        <template #bodyCell="{ column, record }">
+          <template v-if="column.key === 'market'">
+            <div>{{ orderTitle(record) || "—" }}</div>
+            <div class="muted">{{ outcomeLabel(record.outcome, session.locale) }}</div>
+          </template>
+          <template v-else-if="column.key === 'side'">
+            <span :class="record.side === 'BUY' ? 'up' : 'down'">{{ record.side === "BUY" ? "买入" : "卖出" }}</span>
+          </template>
+          <template v-else-if="column.key === 'price'">{{ cents(record.price) }}</template>
+          <template v-else-if="column.key === 'size'">{{ number(record.originalSize) }} / {{ number(record.sizeMatched) }}</template>
+          <template v-else-if="column.key === 'createdAt'">{{ date(record.createdAt) }}</template>
+          <template v-else-if="column.key === 'expiresAt'">{{ record.orderType === "GTC" || !record.expiresAt ? "—" : date(record.expiresAt) }}</template>
+        </template>
+      </a-table>
       <div class="pane-title"><h2>当前市场 · 账户活动</h2></div>
-      <DataTable :headers="['时间', '类型', '结果', '数量', '均价', '金额']" :empty="marketActivity.length ? '' : '这个市场暂无账户活动'">
-        <tr v-for="(item, index) in marketActivity" :key="index">
-          <td>{{ date(item.timestamp) }}</td>
-          <td>{{ item.type }}</td>
-          <td>{{ outcomeLabel(item.outcome, session.locale) }}</td>
-          <td class="num">{{ number(item.size) }}</td>
-          <td class="num">{{ item.price ? cents(item.price) : "—" }}</td>
-          <td class="num">{{ money(item.usdcSize) }}</td>
-        </tr>
-      </DataTable>
+      <a-table
+        :columns="marketActivityColumns"
+        :data-source="marketActivity"
+        :pagination="false"
+        :locale="{ emptyText: '这个市场暂无账户活动' }"
+        :row-key="activityKey"
+        size="small"
+      >
+        <template #bodyCell="{ column, record }">
+          <template v-if="column.key === 'time'">{{ date(record.timestamp) }}</template>
+          <template v-else-if="column.key === 'outcome'">{{ outcomeLabel(record.outcome, session.locale) }}</template>
+          <template v-else-if="column.key === 'size'">{{ number(record.size) }}</template>
+          <template v-else-if="column.key === 'price'">{{ record.price ? cents(record.price) : "—" }}</template>
+          <template v-else-if="column.key === 'usdcSize'">{{ money(record.usdcSize) }}</template>
+        </template>
+      </a-table>
     </section>
 
     <section class="workspace-account">

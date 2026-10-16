@@ -31,6 +31,13 @@ const rows = computed(() => {
   return checks;
 });
 
+const checkColumns = [
+  { title: "检查项目", dataIndex: "item", key: "item" },
+  { title: "状态", dataIndex: "state", key: "state" },
+];
+
+const checkRows = computed(() => rows.value.map((row) => ({ item: row[0], state: row[1] })));
+
 const note = computed(() => {
   const ready = readiness.value;
   if (!ready) return "";
@@ -53,22 +60,13 @@ async function connect(): Promise<void> {
   <DialogShell v-model:open="open" title="交易账户">
     <p class="inline-note">看盘钱包：{{ session.config.walletAddress ?? "尚未设置" }}</p>
     <p v-if="status?.account?.signer" class="inline-note">签名地址：{{ status.account.signer }}</p>
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>检查项目</th>
-            <th>状态</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="row in rows" :key="row[0]">
-            <td>{{ row[0] }}</td>
-            <td>{{ row[1] }}</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
+    <a-table
+      :columns="checkColumns"
+      :data-source="checkRows"
+      :pagination="false"
+      row-key="item"
+      size="small"
+    />
     <p v-if="status?.error" class="error">{{ status.error }}</p>
     <p v-if="note" class="inline-note">{{ note }}</p>
     <ol class="setup-list">
