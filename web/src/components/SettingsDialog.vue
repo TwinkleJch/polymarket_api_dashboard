@@ -14,7 +14,7 @@ const rows = computed(() => {
   const current = status.value;
   const ready = readiness.value;
   const checks: [string, string][] = [
-    ["Session Key", current?.configured ? "本机已配置" : "等待填写"],
+    ["签名私钥", current?.configured ? "本机已配置" : "等待填写"],
     ["交易开关", current?.enabled ? "已开启" : "未开启"],
     ["API 认证", current?.connected ? "已连接" : "未连接"],
   ];
@@ -70,12 +70,13 @@ async function connect(): Promise<void> {
     <p v-if="status?.error" class="error">{{ status.error }}</p>
     <p v-if="note" class="inline-note">{{ note }}</p>
     <ol class="setup-list">
-      <li>在本机 <code>.env.trading</code> 填写已获授权的 Session Key：<code>POLYMARKET_SIGNER_PRIVATE_KEY</code>。</li>
+      <li>用登录 Polymarket 的同一个邮箱或 Google 账户打开 <a href="https://reveal.magic.link/polymarket" target="_blank" rel="noopener noreferrer">reveal.magic.link/polymarket</a>，取回 Magic 钱包私钥。</li>
+      <li>把私钥写入本机 <code>.env.trading</code> 的 <code>POLYMARKET_SIGNER_PRIVATE_KEY</code>，或用 <code>configure-trading-key.bat</code> 从剪贴板写入。</li>
       <li>钱包沿用 .env 的地址；设置 <code>POLYMARKET_ENABLE_TRADING=1</code>。</li>
       <li>保存文件后点击“检查并连接”，无需重启。已连接后更换密钥或账户需重启服务。</li>
     </ol>
-    <p class="inline-note">已有授权的 Session Key 可直接连接，无需再次申请 Builder 管理权限。密钥只填写在本机文件中。</p>
-    <a href="https://docs.polymarket.com/trading/session-keys" target="_blank" rel="noopener noreferrer">官方 Session Key 说明 ↗</a>
+    <p class="inline-note">本账户是旧版 Proxy Wallet，不需要申请 Session Key 或 Builder 管理权限。这把私钥等同于账户完整控制权，只写在本机文件中，不要粘贴到页面或聊天。</p>
+    <a href="https://docs.polymarket.com/trading/wallets-auth" target="_blank" rel="noopener noreferrer">官方钱包与认证说明 ↗</a>
     <button class="primary" @click="connect">{{ status?.connected ? "重新检查账户" : "检查并连接" }}</button>
   </DialogShell>
 </template>

@@ -1,32 +1,38 @@
 > 历史研究文档，保留原始调研记录。当前实现、配置和已验证范围请阅读 [README](../README.md) 与 [testing.md](testing.md)；本文早期接口及签名示例不作为运行依据。
 >
 > 文中的 `src/server`、`src/trading`、`src/web` 指向当时的 Node 版代码，那套已在 2026-10 删除。现在的后端在 `backend/app`，前端在 `web/src`。
+>
+> **实际采用的接入方式（2026-09-29 核实、2026-09-30 实测成交）**：本账户是旧版 Proxy Wallet（`walletType=1`，`signature_type=1`）。签名私钥由 Magic 保管，在 <https://reveal.magic.link/polymarket> 用登录 Polymarket 的同一个邮箱或 Google 账户登录即可显现，写入 `.env.trading` 的 `POLYMARKET_SIGNER_PRIVATE_KEY` 后直接签单。依据是官方归档示例 [magic-proxy-builder-example](https://github.com/Polymarket/magic-proxy-builder-example) 的 README。**没有使用 Session Key，也没有走 Builder 审批。** 下文第 1 章的 Session Key 流程是当时评估后未采用的备选路线，保留作历史记录。
 
 # 下单功能设计文档
 
-三块待实现功能的设计。**当前均未实现**——只读版已完成，这三块等 session-key 权限批下来后开工。
+三块功能的设计与实现记录。下单链路已实现并在 2026-09-30 用真实账户成交过一笔，其余演进见 README。
 
-写这份文档的目的是：权限一到就能直接照着写，不用重新研究 API 细节。所有协议细节都是实测或从文档核实过的，不是推测。
+写这份文档的目的是记录当时的协议细节和实现要点，便于日后查证。标为实测的条目来自实际调用，其余注明了出处。
 
 ---
 
 ## 目录
 
-1. [前置条件：Session Key 授权流程](#1-前置条件session-key-授权流程)
+1. [前置条件：Session Key 授权流程（未采用）](#1-前置条件session-key-授权流程未采用)
 2. [下单模块](#2-下单模块)
 3. [下单界面](#3-下单界面)
 4. [验收清单](#4-验收清单)
 
 ---
 
-## 1. 前置条件：Session Key 授权流程
+## 1. 前置条件：Session Key 授权流程（未采用）
 
-### 为什么必须走这条
+> 本章是当时评估的备选路线，**没有采用**。实际采用的是上一段说明的 Magic 私钥 + 旧版 Proxy Wallet（`signature_type=1`）。保留本章是因为其中的 Deposit Wallet 签名包装、180 天有效期等细节仍可作为资料查阅；只有账户迁到 Deposit Wallet 时才需要启用。
 
-本工具服务的账户是**邮箱登录**的。这类账户：
+### 为什么当时考虑走这条
 
-- 私钥由 Polymarket 托管方保管，**用户拿不到、无法导出**
+本工具服务的账户是**邮箱登录**的。当时认为这类账户：
+
+- 私钥由 Polymarket 托管方保管，推断用户拿不到、无法导出
 - 所以没法用「owner 私钥直接签单」这条路
+
+**这两条后来都被推翻**：Magic 提供了私钥显现页，用同一个邮箱登录即可取回账户私钥，见文档开头。下面这套 Session Key 方案因此没有落地。
 
 Session Key 机制正好解决这个问题：owner（平台侧替你持有）授权一个**独立的 EOA signer** 代钱包签单。这把我们需要的签名权限从「整把私钥」缩小到「只能下单、不能提币」。
 

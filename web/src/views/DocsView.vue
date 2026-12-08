@@ -3,7 +3,7 @@ import { ref } from "vue";
 
 const SOURCES: Record<string, string> = {
   fees: "https://docs.polymarket.com/trading/fees",
-  keys: "https://docs.polymarket.com/trading/session-keys",
+  keys: "https://docs.polymarket.com/trading/wallets-auth",
   wallet: "https://docs.polymarket.com/trading/bridge/deposit",
   market: "https://docs.polymarket.com/trading/place-orders",
   limit: "https://docs.polymarket.com/trading/place-orders",
@@ -99,7 +99,7 @@ const current = ref("fees");
     <div v-show="current === 'keys'">
       <section class="data-section">
         <h2>先看钱包类型</h2>
-        <p>邮箱登录本身不影响能不能下单，决定因素是钱包类型。本账户是 Deposit Wallet，签名类型为 3。</p>
+        <p>邮箱登录本身不影响能不能下单，决定因素是钱包类型。本账户实测为旧版 Proxy Wallet，签名类型 1。</p>
         <div class="table-wrap">
           <table>
             <thead>
@@ -122,7 +122,7 @@ const current = ref("fees");
               <tr><th>材料</th><th>存在哪</th><th>用途</th></tr>
             </thead>
             <tbody>
-              <tr><td>签名私钥</td><td>.env.trading</td><td>给订单签名。本账户用已授权的 Session Key</td></tr>
+              <tr><td>签名私钥</td><td>.env.trading</td><td>给订单签名。本账户用 Magic 取回的邮箱钱包私钥</td></tr>
               <tr><td>Builder 三项</td><td>.env.trading</td><td>鉴权 Builder 请求，不能代替订单签名</td></tr>
               <tr><td>CLOB L2 凭证</td><td>程序派生</td><td>提交订单时的请求签名，由签名器生成</td></tr>
             </tbody>
@@ -132,26 +132,27 @@ const current = ref("fees");
       </section>
       <section class="data-section">
         <h2>怎么拿到</h2>
-        <p>Session Key 在本机生成，再由钱包所有者授权。邮箱登录拿不到所有者私钥，所以只能走这条路。</p>
+        <p>邮箱账户的私钥可以用同一个邮箱从 Magic 的私钥显现页取回，取回后直接签单，不需要申请 Session Key。</p>
         <div class="table-wrap">
           <table>
             <thead>
               <tr><th>步骤</th><th>做什么</th></tr>
             </thead>
             <tbody>
-              <tr><td>1</td><td>确认账户是 Deposit Wallet。旧的 Safe、Proxy 钱包还不支持</td></tr>
-              <tr><td>2</td><td>在官网 Settings → Builders 创建 Builder API Key，再写信到 builder@polymarket.com 申请 Session Key 管理权限。目前是 Beta，需要批准</td></tr>
-              <tr><td>3</td><td>本机生成一把新的 EOA 私钥，由钱包所有者签名，调用 authorizeSessionKey() 授权。普通预测市场只需要 CLOB 权限</td></tr>
-              <tr><td>4</td><td>把这把私钥写入 .env.trading，终端用它签单</td></tr>
+              <tr><td>1</td><td>确认账户是旧版 Proxy Wallet（walletType=1）。只有 Deposit Wallet 才需要 Session Key</td></tr>
+              <tr><td>2</td><td>打开 <a href="https://reveal.magic.link/polymarket" target="_blank" rel="noopener noreferrer">reveal.magic.link/polymarket</a>，用登录 Polymarket 的同一个邮箱或 Google 账户登录</td></tr>
+              <tr><td>3</td><td>页面显示 Magic Wallet Private Key，复制完整内容，要带 0x 前缀</td></tr>
+              <tr><td>4</td><td>双击 configure-trading-key.bat，按提示只敲回车，脚本从剪贴板读取并写入 .env.trading</td></tr>
+              <tr><td>5</td><td>账户设置点「检查并连接」，确认签名地址与 Proxy Wallet 对应、读得到余额</td></tr>
             </tbody>
           </table>
         </div>
-        <p class="inline-note">有效期固定 180 天，更短的期限会被拒绝，提前停用只能撤销。邮件和页面里都不要发送 Secret、Passphrase 或私钥。</p>
+        <p class="inline-note">依据是官方归档示例 <a href="https://github.com/Polymarket/magic-proxy-builder-example" target="_blank" rel="noopener noreferrer">magic-proxy-builder-example</a> 的 README。订单按 signature_type=1 签，maker 是 Proxy Wallet。</p>
       </section>
       <section class="data-section">
-        <h2>Session Key 的边界</h2>
-        <p>Session Key 只能用在 Deposit Wallet 上，由钱包所有者授权。它能签 CLOB 订单，不能提现。</p>
-        <p class="inline-note">授权管理需要 Builder API Key，该功能目前仍是 Beta。密钥只写在本机文件里，不粘贴到页面。</p>
+        <h2>这把私钥的边界</h2>
+        <p>它等同于邮箱钱包的完整控制权，能签单也能提币，不是只能下单的 Session Key。泄露就等于账户失守。</p>
+        <p class="inline-note">只写在本机 .env.trading 里，不要粘贴到页面、聊天或邮件。Builder 三项和 Relayer API Key 都不是这把私钥，也替代不了它。</p>
       </section>
     </div>
 
