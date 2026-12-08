@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted } from "vue";
+import { computed, onBeforeUnmount, onMounted } from "vue";
+import { theme as antTheme } from "ant-design-vue";
 
 import { api } from "./api";
 import AppHeader from "./components/AppHeader.vue";
@@ -10,6 +11,25 @@ import { clearToastTimer, connectTrading, loadHeaderFunds, refreshTrading, sessi
 import { onAccountChanged } from "./stream";
 import { readSaved, save } from "./format";
 import type { OrderResult } from "./types";
+
+// 表格走 Ant Design 自己的配色，所以主题要跟着页面的开关一起变，
+// 否则深色模式下表头和单元格还是白底。
+const antThemeConfig = computed(() => ({
+  algorithm: session.theme === "dark" ? antTheme.darkAlgorithm : antTheme.defaultAlgorithm,
+  token: {
+    colorPrimary: session.theme === "dark" ? "#3cbf96" : "#1d9b74",
+    colorSuccess: session.theme === "dark" ? "#3cbf96" : "#157a5b",
+    colorError: session.theme === "dark" ? "#d98989" : "#b55252",
+    colorWarning: session.theme === "dark" ? "#d4a85a" : "#a67c32",
+    colorBgBase: session.theme === "dark" ? "#0e1714" : "#ffffff",
+    colorTextBase: session.theme === "dark" ? "#e7f3ee" : "#12352d",
+    borderRadius: 9,
+    fontSize: 13,
+    // 表格 small 尺寸的行距取这两个值，默认偏高。
+    paddingXS: 6,
+    paddingSM: 8,
+  },
+}));
 
 const STATUS: Record<string, string> = {
   live: "已挂单",
@@ -65,6 +85,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <a-config-provider :theme="antThemeConfig">
   <AppHeader @open-settings="session.settingsOpen = true" />
   <div v-show="session.toast" class="toast" role="status">{{ session.toast }}</div>
   <main>
@@ -75,4 +96,5 @@ onBeforeUnmount(() => {
     <span>本地终端</span>
   </footer>
   <SettingsDialog v-model:open="session.settingsOpen" />
+  </a-config-provider>
 </template>

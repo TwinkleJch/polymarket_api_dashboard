@@ -199,7 +199,7 @@ const current = ref("fees");
               <tr><td>tokenId</td><td>要交易的结果</td></tr>
               <tr><td>side</td><td>BUY 或 SELL</td></tr>
               <tr><td>quantity</td><td>买入按金额（含费上限），卖出按股数</td></tr>
-              <tr><td>price</td><td>价格保护。买入是最高成交价，卖出是最低成交价，默认 99.9¢</td></tr>
+              <tr><td>price</td><td>买入默认最高 99¢，卖出默认最低 1¢，可在下单面板修改</td></tr>
               <tr><td>timeInForce</td><td>FAK 能成多少成多少，FOK 必须全部成交</td></tr>
             </tbody>
           </table>
@@ -209,10 +209,10 @@ const current = ref("fees");
       <section class="data-section">
         <h2>先预览，再确认</h2>
         <p class="formula">POST /api/trading/preview</p>
-        <p>用上面的参数返回预计成交额，不提交。</p>
+        <p>服务端按保护价范围内的盘口估算成交量，并重新核对余额、可卖股数和授权。预览有效期为 30 秒。</p>
         <p class="formula">POST /api/trading/confirm</p>
         <p>沿用预览的参数签名并提交。两个请求都要带页面下发的 X-Terminal-Token。</p>
-        <p class="inline-note">余额不足、超过价格保护、会话失效都会直接拒绝，不会部分提交。</p>
+        <p class="inline-note">确认后若提示结果不明，点「查看提交结果」查询原订单。人工核对步骤见「记录」。</p>
       </section>
     </div>
 
@@ -240,12 +240,20 @@ const current = ref("fees");
         <p>提交同样先过 POST /api/trading/preview，再由 POST /api/trading/confirm 签名提交。</p>
         <p class="formula">GET /api/trading/orders</p>
         <p>返回当前签名账户的未成交挂单，含价格、数量、已成交、下单时间和失效时间。</p>
+        <p class="inline-note">市场标题由服务端按 conditionId 向 gamma 批量补齐，与持仓、成交流水同一套本地化；补不上时留空，界面显示「—」。</p>
         <p class="formula">POST /api/trading/cancel　　{ "ids": ["订单号"] }</p>
         <p class="inline-note">只能撤销本签名账户的挂单。官网或其他 Session Key 的挂单不会出现在这里。</p>
+        <p class="formula">POST /api/trading/redeem</p>
+        <p>在「持仓与挂单 → 已结算未赎回」点「全部赎回」并确认。服务端重新查询仍有价值的已结算持仓，同一市场的结果一并结清。每个市场一笔链上交易，逐笔等待确认。中途失败时会显示已完成的市场数和失败原因。</p>
       </section>
     </div>
 
     <div v-show="current === 'records'">
+      <section class="data-section">
+        <h2>可用余额与待核对订单</h2>
+        <p>顶栏「可用」取自上次账户检查，已扣除当前签名账户买入挂单占用的现金。买入预览会重查可用现金，卖出预览会重查所选结果的可卖股数。</p>
+        <p>下单面板显示「订单待核对」时会暂停预览。在「持仓与挂单」对照官网核实对应的挂单、成交和持仓，再逐笔点「我已核对这笔订单」。后来提交的新单有了结果，旧记录仍须单独核对。</p>
+      </section>
       <section class="data-section">
         <h2>持仓</h2>
         <p class="formula">GET https://data-api.polymarket.com/v2/positions?user={地址}</p>
@@ -256,12 +264,12 @@ const current = ref("fees");
             </thead>
             <tbody>
               <tr><td>user</td><td>钱包地址</td></tr>
-              <tr><td>limit</td><td>每页数量。本终端一次取 500</td></tr>
+              <tr><td>limit</td><td>持仓列表默认取 500 条，首页预览请求 8 条</td></tr>
               <tr><td>status</td><td>不传时同时返回持有中和已结算未赎回</td></tr>
             </tbody>
           </table>
         </div>
-        <p class="inline-note">本终端的 GET /api/positions 会把已结算未赎回拆开，并按现价高于 0.5 标出仍有价值的。</p>
+        <p class="inline-note">本终端的 GET /api/positions 会把已结算未赎回拆开，并按现价高于 0.5 标出仍有价值的。已结算未赎回列表里现价为 0 的不显示。</p>
       </section>
       <section class="data-section">
         <h2>账户活动</h2>
@@ -278,7 +286,7 @@ const current = ref("fees");
             </tbody>
           </table>
         </div>
-        <p class="inline-note">默认不含充值和提现。终端每页显示 20 条，并隐藏 YIELD。</p>
+        <p class="inline-note">默认不含充值和提现。账户页每页显示 20 条，并隐藏 YIELD。市场详情页可见时，每 10 秒读取账户最近 50 条活动，显示其中属于当前市场的非 YIELD 记录。</p>
       </section>
       <section class="data-section">
         <h2>成交流水</h2>

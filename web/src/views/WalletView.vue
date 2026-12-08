@@ -13,10 +13,10 @@ const refreshedAt = ref("");
 const transferColumns = [
   { title: "时间", key: "time", width: 140 },
   { title: "方向", key: "direction", width: 80 },
-  { title: "转出", key: "sent", align: "right" as const, width: 130 },
-  { title: "到账", key: "received", align: "right" as const, width: 130 },
-  { title: "费用", key: "fee", align: "right" as const, width: 120 },
-  { title: "费率", key: "rate", align: "right" as const, width: 90 },
+  { title: "转出", key: "sent", width: 130 },
+  { title: "到账", key: "received", width: 130 },
+  { title: "费用", key: "fee", width: 120 },
+  { title: "费率", key: "rate", width: 90 },
   { title: "状态", key: "status", width: 120 },
 ];
 

@@ -110,10 +110,49 @@ async def connect() -> dict[str, Any]:
     }
 
 
-async def orders() -> list[dict[str, Any]]:
+async def orders(locale: str = "zh") -> list[dict[str, Any]]:
     trading = await _open()
     rows = await _collect(trading.list_open_orders())
-    return [_order(row) for row in rows]
+    result = [_order(row) for row in rows]
+    await _with_titles(result, locale)
+    return result
+
+
+async def _with_titles(rows: list[dict[str, Any]], locale: str) -> None:
+    """挂单接口只回 conditionId，没有市场标题，向 gamma 按批补一次。
+
+    标题只用于展示，补不上就留空由前端显示「—」，不影响撤单。
+    gamma 认重复的 condition_ids 参数，不认逗号拼接；参数必须交给 httpx 编码，
+    自己拼好的 URL 会被它当成没带筛选条件，返回整页无关市场。
+    """
+    conditions = list(dict.fromkeys(row["conditionId"] for row in rows if row.get("conditionId")))
+    if not conditions:
+        return
+    settings = get_settings()
+    found: dict[str, dict[str, Any]] = {}
+    for start in range(0, len(conditions), 20):
+        params: dict[str, Any] = {
+            "condition_ids": conditions[start : start + 20],
+            "locale": locale,
+            "limit": 50,
+        }
+        try:
+            result = await get_json(settings.gamma_url + "/markets", params)
+        except Exception:
+            continue
+        for market in result if isinstance(result, list) else []:
+            if market.get("conditionId"):
+                found[market["conditionId"]] = market
+    for row in rows:
+        market = found.get(row.get("conditionId") or "")
+        if market:
+            row["title"] = market.get("question") or ""
+            row["eventSlug"] = next(
+                (item.get("slug") for item in market.get("events") or [] if item.get("slug")), ""
+            )
+        else:
+            row["title"] = row.get("title") or ""
+            row.setdefault("eventSlug", "")
 
 
 async def _collect(paginator) -> list[Any]:
@@ -382,8 +421,19 @@ async def confirm(body: dict[str, Any]) -> dict[str, Any]:
     trading = await _open()
     # 先落盘再提交。落盘失败时 journal 会抛出，订单不会送出。
     journal().reserve(preview_id)
+    # 签名器只在开启交易时才加载，所以异常类型也在这里导入。
+    from polymarket.errors import RequestRejectedError
+
     try:
         result = await _submit(trading, draft)
+    except RequestRejectedError as error:
+        # 交易所明确拒绝，订单没送进去。记成已完成并带上原因，
+        # 不能记成 unknown，否则这笔会锁住后续下单。
+        result = {
+            "ok": False,
+            "code": error.code,
+            "message": _REJECTED.get(error.code) or str(error) or "订单未被接受",
+        }
     except Exception:
         journal().unknown(preview_id)
         raise
@@ -393,20 +443,33 @@ async def confirm(body: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def _plain(value: float, decimals: int) -> str:
+    """浮点收成固定小数位的十进制字符串。
+
+    3.6¢ 存在浮点里是 0.036000000000000004，直接 str() 交给 SDK 会被当成
+    超出最小变动的小数位拒掉。先按校验允许的位数收口，字符串里就没有尾巴。
+    """
+    return f"{value:.{decimals}f}"
+
+
 async def _submit(trading, draft: dict[str, Any]) -> dict[str, Any]:
+    price = _plain(draft["price"], 6)
+    # 市价买入的数量是花费金额，允许 6 位小数；股数只允许 2 位。
+    shares = draft["kind"] == "market" and draft["side"] == "BUY"
+    quantity = _plain(draft["quantity"], 6 if shares else 2)
     if draft["kind"] == "market":
         order = (
             {
                 "side": "BUY",
-                "amount": str(draft["quantity"]),
-                "max_spend": str(draft["quantity"]),
-                "max_price": str(draft["price"]),
+                "amount": quantity,
+                "max_spend": quantity,
+                "max_price": price,
             }
             if draft["side"] == "BUY"
             else {
                 "side": "SELL",
-                "shares": str(draft["quantity"]),
-                "min_price": str(draft["price"]),
+                "shares": quantity,
+                "min_price": price,
             }
         )
         signed = await trading.create_market_order(
@@ -418,8 +481,8 @@ async def _submit(trading, draft: dict[str, Any]) -> dict[str, Any]:
         signed = await trading.create_limit_order(
             asset_id=draft["tokenId"],
             side=draft["side"],
-            price=str(draft["price"]),
-            size=str(draft["quantity"]),
+            price=price,
+            size=quantity,
             post_only=draft["postOnly"],
             expiration=draft["expiration"],
         )
@@ -514,3 +577,63 @@ def _amount(payload: Any) -> float:
         return float(payload or 0)
     except (TypeError, ValueError):
         return 0.0
+
+
+def worth_redeeming(rows: list[dict[str, Any]]) -> list[str]:
+    """已结算且还有价值的市场。
+
+    赎回按 condition 一次结清该市场的全部结果，赢家和输家分不开，
+    所以只看这个市场里有没有现价大于 0 的结果。全是 0 的就是 -100%，
+    赎回也拿不回钱，不列入。
+    """
+    seen: list[str] = []
+    for row in rows:
+        if row.get("status") != "REDEEMABLE":
+            continue
+        condition_id = row.get("conditionId")
+        if not isinstance(condition_id, str) or condition_id in seen:
+            continue
+        if not any(
+            item.get("conditionId") == condition_id and float(item.get("currentPrice") or 0) > 0
+            for item in rows
+        ):
+            continue
+        seen.append(condition_id)
+    return seen
+
+
+async def redeemable_conditions() -> list[str]:
+    """从持仓接口找出值得赎回的市场。不相信浏览器传来的列表。"""
+    from .discovery import localize
+    from .normalize import page, position
+
+    settings = get_settings()
+    wallet = settings.polymarket_wallet_address
+    if not wallet:
+        return []
+    raw = await get_json(f"{settings.data_url}/v2/positions", {"user": wallet, "limit": 500})
+    rows = await localize(page(raw, position)["data"], "zh")
+    return worth_redeeming(rows)
+
+
+async def redeem() -> dict[str, Any]:
+    """赎回全部已结算且仍有价值的持仓。
+
+    每个市场一笔链上交易，逐个等它确认再赎回下一个。中途失败时已经
+    确认的不会重做，返回里带上完成了哪些、卡在哪个。
+    """
+    trading = await _open()
+    conditions = await redeemable_conditions()
+    if not conditions:
+        raise OrderRejected("没有可赎回的持仓")
+    done: list[dict[str, Any]] = []
+    for condition_id in conditions:
+        try:
+            handle = await trading.redeem_positions(condition_id=condition_id)
+            outcome = await handle.wait()
+        except Exception as error:
+            if isinstance(error, (TradingDisabled, OrderRejected)):
+                raise
+            return {"redeemed": done, "failed": condition_id, "error": str(error)}
+        done.append({"conditionId": condition_id, "hash": outcome.transaction_hash})
+    return {"redeemed": done, "failed": None, "error": None}

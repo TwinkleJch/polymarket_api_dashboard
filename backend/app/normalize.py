@@ -1,5 +1,6 @@
 """上游字段有 snake_case 和 camelCase 两套，统一成前端用的 camelCase。"""
 
+import json
 from typing import Any
 
 
@@ -132,6 +133,29 @@ def trade(raw: dict[str, Any]) -> dict[str, Any]:
         "transactionHash": pick(raw, "transaction_hash", "transactionHash"),
         "name": pick(raw, "name"),
         "pseudonym": pick(raw, "pseudonym"),
+    }
+
+
+def series_event(raw: dict[str, Any]) -> dict[str, Any]:
+    """同一系列里的一个到期日。标签只用到期时间、状态和第一个结果的现价。
+
+    系列列表里的市场是完整对象，价格和详情接口一样放在 JSON 字符串里。
+    """
+    markets = [row for row in raw.get("markets") or [] if isinstance(row, dict)]
+    prices = markets[0].get("outcomePrices") if markets else None
+    if isinstance(prices, str):
+        try:
+            prices = json.loads(prices)
+        except ValueError:
+            prices = []
+    price = num({"price": prices[0]}, "price") if isinstance(prices, list) and prices else None
+    return {
+        "id": str(pick(raw, "id") or ""),
+        "slug": pick(raw, "slug") or "",
+        "title": pick(raw, "title") or "",
+        "endDate": pick(raw, "endDate", "end_date"),
+        "closed": raw.get("closed") is True,
+        "price": price,
     }
 
 

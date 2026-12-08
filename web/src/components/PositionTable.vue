@@ -13,14 +13,14 @@ const router = useRouter();
 
 const columns = [
   { title: "市场", key: "market" },
-  { title: "数量", key: "size", align: "right" as const, width: 110 },
-  { title: "手续费", key: "fee", align: "right" as const, width: 150 },
-  { title: "可赢利", key: "toWin", align: "right" as const, width: 110 },
-  { title: "买入均价", key: "avgPrice", align: "right" as const, width: 100 },
-  { title: "当前价", key: "currentPrice", align: "right" as const, width: 100 },
-  { title: "成本", key: "cost", align: "right" as const, width: 120 },
-  { title: "市值", key: "value", align: "right" as const, width: 120 },
-  { title: "盈亏", key: "pnl", align: "right" as const, width: 170 },
+  { title: "数量", key: "size", width: 72 },
+  { title: "手续费", key: "fee", width: 100 },
+  { title: "可赢利", key: "toWin", width: 72 },
+  { title: "买入均价", key: "avgPrice", width: 80 },
+  { title: "当前价", key: "currentPrice", width: 72 },
+  { title: "成本", key: "cost", width: 84 },
+  { title: "市值", key: "value", width: 84 },
+  { title: "盈亏", key: "pnl", width: 120 },
 ];
 
 function feePercent(position: Position): number | null {

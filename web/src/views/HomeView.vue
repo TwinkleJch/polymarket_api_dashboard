@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { nextTick, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 
 import { api } from "../api";
@@ -16,20 +16,25 @@ const PREVIEW = 8;
 const urlInput = ref("");
 const urlError = ref("");
 const urlBusy = ref(false);
+const urlField = ref<HTMLInputElement | null>(null);
 const recent = ref<RecentMarket[]>([]);
 
 function parseMarketUrl(value: string): { eventSlug: string; marketSlug: string } {
   const raw = value.trim();
   if (!raw || raw.length > 2048) throw new Error("请粘贴完整的 Polymarket 市场链接");
+  // 从官网地址栏复制时常常没有协议头，先补上再解析。
+  const candidate = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : "https://" + raw;
   let url: URL;
   try {
-    url = new URL(raw);
+    url = new URL(candidate);
   } catch {
     throw new Error("链接格式无效，请粘贴 https://polymarket.com/zh/event/.../... 链接");
   }
-  if (url.protocol !== "https:" || !["polymarket.com", "www.polymarket.com"].includes(url.hostname.toLowerCase())) {
-    throw new Error("只接受 Polymarket 官方 https 链接");
+  if (!["polymarket.com", "www.polymarket.com"].includes(url.hostname.toLowerCase())) {
+    throw new Error("只接受 Polymarket 官方链接（polymarket.com）");
   }
+  if (url.protocol === "http:") url.protocol = "https:";
+  if (url.protocol !== "https:") throw new Error("只接受 https 链接");
   const parts = url.pathname.split("/").filter(Boolean);
   const eventIndex = parts.indexOf("event");
   const eventSlug = eventIndex >= 0 ? (parts[eventIndex + 1] ?? "") : "";
@@ -65,6 +70,10 @@ async function openUrl(): Promise<void> {
     await router.push("/event/" + encodeURIComponent(event.slug) + "?" + params);
   } catch (error) {
     urlError.value = error instanceof Error ? error.message : String(error);
+    // 原来的链接全选起来，下一次粘贴直接替换，不用再手动清空。
+    await nextTick();
+    urlField.value?.focus();
+    urlField.value?.select();
   } finally {
     urlBusy.value = false;
   }
@@ -73,11 +82,23 @@ async function openUrl(): Promise<void> {
 
 <template>
   <section class="view">
-    <form class="market-entry" @submit.prevent="openUrl">
-      <label class="sr-only" for="market-url">Polymarket 市场链接</label>
-      <input id="market-url" v-model="urlInput" type="url" placeholder="粘贴 Polymarket 市场链接" autocomplete="url" required />
-      <button type="submit" class="primary" :disabled="urlBusy">打开</button>
-      <p v-if="urlError" class="error" role="alert">{{ urlError }}</p>
+    <form class="market-entry" autocomplete="off" :class="{ invalid: Boolean(urlError) }" @submit.prevent="openUrl">
+      <div class="market-entry-row">
+        <label class="sr-only" for="market-url">Polymarket 市场链接</label>
+        <input
+          id="market-url"
+          ref="urlField"
+          v-model="urlInput"
+          type="text"
+          inputmode="url"
+          placeholder="粘贴 Polymarket 市场链接"
+          autocomplete="off"
+          required
+          @input="urlError = ''"
+        />
+        <button type="submit" class="primary" :disabled="urlBusy">打开</button>
+      </div>
+      <p v-if="urlError" class="error market-entry-error" role="alert">{{ urlError }}</p>
     </form>
 
     <section class="data-section">

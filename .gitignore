@@ -28,3 +28,7 @@ Thumbs.db
 # 本地订单记录与运行截图
 .local/
 artifacts/
+
+# 会话记忆与一次性产物
+.workbuddy/
+tmp/

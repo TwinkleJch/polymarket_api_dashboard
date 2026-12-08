@@ -2,7 +2,7 @@
 
 import unittest
 
-from app.trading import OrderRejected, check_book, estimate_fill, parse_draft
+from app.trading import OrderRejected, check_book, estimate_fill, parse_draft, worth_redeeming
 
 
 TOKEN = "1" * 20
@@ -56,6 +56,29 @@ class ParseDraftTest(unittest.TestCase):
             draft(side="BUY", kind="market", quantity=1.123456, timeInForce="FAK")
         )
         self.assertEqual(parsed["quantity"], 1.123456)
+
+
+def position(condition, price, status="REDEEMABLE"):
+    return {"conditionId": condition, "currentPrice": price, "status": status}
+
+
+class RedeemTest(unittest.TestCase):
+    def test_keeps_only_settled_markets_still_worth_something(self):
+        rows = [
+            position("0xwin", 1),
+            position("0xzero", 0),
+            position("0xzero", 0),
+            position("0xopen", 0.6, status="OPEN"),
+        ]
+        self.assertEqual(worth_redeeming(rows), ["0xwin"])
+
+    def test_a_worthless_side_does_not_hide_its_winning_market(self):
+        rows = [position("0xmixed", 0), position("0xmixed", 1)]
+        self.assertEqual(worth_redeeming(rows), ["0xmixed"])
+
+    def test_lists_each_market_once(self):
+        rows = [position("0xboth", 1), position("0xboth", 0.5)]
+        self.assertEqual(worth_redeeming(rows), ["0xboth"])
 
 
 class EstimateTest(unittest.TestCase):

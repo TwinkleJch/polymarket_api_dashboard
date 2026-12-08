@@ -377,19 +377,24 @@ main {
   margin-bottom: 24px;
 }
 .market-entry {
+  width: min(460px, 100%);
+  margin: 0 auto 22px;
+}
+.market-entry-row {
   display: flex;
   align-items: center;
   gap: 0;
-  width: min(460px, 100%);
-  margin: 0 auto 22px;
   padding: 4px 4px 4px 16px;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 999px;
   transition: border-color 160ms;
 }
-.market-entry:focus-within {
+.market-entry-row:focus-within {
   border-color: var(--accent);
+}
+.market-entry.invalid .market-entry-row {
+  border-color: var(--negative);
 }
 .market-entry input {
   min-width: 0;
@@ -406,10 +411,12 @@ main {
   border-radius: 999px;
   padding: 8px 18px;
 }
-.market-entry > .error {
-  flex-basis: 100%;
-  margin: 0;
-  padding: 0 4px 6px;
+/* 报错放在搜索条下方，不用带底色的块，免得看起来像第二行输入框。 */
+.market-entry-error {
+  margin: 8px 0 0;
+  padding: 0 16px;
+  background: none;
+  font-size: 12.5px;
 }
 .market-entry-copy h2 {
   margin: 0 0 5px;
@@ -432,10 +439,6 @@ main {
 }
 .market-entry-form button {
   white-space: nowrap;
-}
-.market-entry > .error {
-  grid-column: 1 / -1;
-  margin: 0;
 }
 .market-toolbar {
   display: flex;
@@ -619,6 +622,122 @@ main {
   color: var(--muted);
   font-size: 12px;
   margin-top: 9px;
+}
+.series-bar {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  margin: -8px 0 22px;
+}
+.series-tabs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 2px 0 4px;
+  scrollbar-width: thin;
+}
+.series-tabs a {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.series-tabs a:hover {
+  border-color: var(--muted);
+  text-decoration: none;
+}
+.series-tabs a small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.series-past {
+  position: relative;
+  flex: 0 0 auto;
+  padding: 2px 0 4px;
+}
+.series-past > summary {
+  list-style: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.series-past > summary::-webkit-details-marker {
+  display: none;
+}
+.series-past > summary:hover,
+.series-past[open] > summary {
+  border-color: var(--muted);
+  color: var(--text);
+}
+.series-past-list {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 150px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+}
+.series-past-list a {
+  padding: 6px 10px;
+  border-radius: 6px;
+  color: var(--text);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+/* 同一天里改用标题时可能很长，超出的用省略号，悬停看完整标题。 */
+.series-past-list a span {
+  display: inline-block;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
+.series-past-list a:hover,
+.series-past-list a.selected {
+  background: var(--raised);
+  text-decoration: none;
+}
+.series-past-list a small {
+  margin-left: 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.series-tabs a.selected {
+  background: color-mix(in srgb, var(--accent) 14%, var(--panel));
+  border-color: var(--accent);
+  color: var(--text);
+}
+.series-tabs a.selected small {
+  color: var(--accent);
+}
+.series-tabs .series-error {
+  align-self: center;
+  font-size: 12px;
 }
 .terminal-layout {
   display: grid;
@@ -988,6 +1107,12 @@ details summary {
   padding: 16px 18px;
   margin-top: 16px;
 }
+/* 一个卡片里叠了持仓、挂单、活动几块时，标题和上一块表格要隔开。 */
+.workspace-account > .pane-title:not(:first-child) {
+  margin-top: 32px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
 .table-wrap {
   overflow-x: auto;
 }
@@ -1005,6 +1130,17 @@ th {
   border-bottom: 1px solid var(--border);
   background: var(--raised);
   white-space: nowrap;
+}
+/* 浅色下表头用页面底色，和白色卡片区分开。
+   这个版本的表格主题算死了表头色，组件 token 覆盖不了，只能在这里改。 */
+:root[data-theme="light"] .ant-table-thead > tr > th {
+  background: #edf8f3;
+}
+/* 按列上写的宽度排，不让内容短的列被挤窄。
+   否则同一类数字列在不同表格里宽窄不一。
+   组件在 table 上写了内联的 table-layout: auto，只能用 important 压过。 */
+.ant-table table {
+  table-layout: fixed !important;
 }
 td {
   padding: 9px 10px;
@@ -1510,9 +1646,6 @@ code {
   .transfer-summary {
     grid-template-columns: 1fr 1fr;
   }
-  .market-entry {
-    grid-template-columns: 1fr;
-  }
 }
 @media (max-width: 560px) {
   .topbar {
@@ -1545,12 +1678,6 @@ code {
   .market-toolbar {
     flex-wrap: wrap;
     gap: 10px;
-  }
-  .market-entry {
-    padding: 16px;
-  }
-  .market-entry-form {
-    flex-direction: column;
   }
   .search {
     flex-basis: 100%;

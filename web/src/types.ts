@@ -13,6 +13,19 @@ export interface EventItem {
   liquidity?: number;
   endDate?: string;
   markets?: Market[];
+  /** 同一事件系列的其他到期日，官网用这组子标签切换。 */
+  series?: { id?: string; slug?: string; title?: string }[];
+  seriesSlug?: string;
+}
+
+/** 系列里的一个到期日。价格是第一个结果（通常是「是」）的现价。 */
+export interface SeriesEvent {
+  id: string;
+  slug: string;
+  title: string;
+  endDate?: string | null;
+  closed?: boolean;
+  price?: number | null;
 }
 
 export interface Market {
@@ -95,6 +108,8 @@ export interface Order {
   outcome: string;
   orderType: string;
   status?: string;
+  title?: string;
+  eventSlug?: string;
   createdAt?: string | number;
   expiresAt?: string | number;
 }
@@ -117,6 +132,7 @@ export interface Trade {
   side: "BUY" | "SELL";
   price: number;
   size: number;
+  eventSlug?: string;
 }
 
 export interface Page<T> {

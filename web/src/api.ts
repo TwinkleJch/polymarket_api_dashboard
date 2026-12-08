@@ -10,13 +10,13 @@ export class ApiError extends Error {
 }
 
 /** GET 30 秒、写操作 50 秒。失败抛出带 message 和 code 的错误。 */
-export async function api<T>(url: string, options: RequestInit = {}): Promise<T> {
+export async function api<T>(url: string, options: RequestInit = {}, timeout?: number): Promise<T> {
   const endpoint = new URL(url, location.origin);
   const writing = Boolean(options.method);
   if (!writing) endpoint.searchParams.set("locale", session.locale);
   const response = await fetch(endpoint, {
     ...options,
-    signal: AbortSignal.timeout(writing ? 50000 : 30000),
+    signal: AbortSignal.timeout(timeout ?? (writing ? 50000 : 30000)),
     headers: {
       ...(writing
         ? {
@@ -34,5 +34,5 @@ export async function api<T>(url: string, options: RequestInit = {}): Promise<T>
   return data as T;
 }
 
-export const post = <T>(method: string, body: unknown = {}): Promise<T> =>
-  api<T>("/api/trading/" + method, { method: "POST", body: JSON.stringify(body) });
+export const post = <T>(method: string, body: unknown = {}, timeout?: number): Promise<T> =>
+  api<T>("/api/trading/" + method, { method: "POST", body: JSON.stringify(body) }, timeout);

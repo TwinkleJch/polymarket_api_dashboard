@@ -9,10 +9,10 @@ const router = useRouter();
 
 const columns = [
   { title: "市场", key: "market" },
-  { title: "累计成交量", key: "volume", align: "right" as const, width: 130 },
-  { title: "24h 成交量", key: "volume24hr", align: "right" as const, width: 130 },
-  { title: "一周成交量", key: "volume1wk", align: "right" as const, width: 130 },
-  { title: "流动性", key: "liquidity", align: "right" as const, width: 120 },
+  { title: "累计成交量", key: "volume", width: 130 },
+  { title: "24h 成交量", key: "volume24hr", width: 130 },
+  { title: "一周成交量", key: "volume1wk", width: 130 },
+  { title: "流动性", key: "liquidity", width: 120 },
   { title: "打开时间", key: "openedAt", width: 130 },
 ];
 

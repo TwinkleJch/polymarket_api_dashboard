@@ -156,6 +156,24 @@ class ConfirmTest(unittest.IsolatedAsyncioTestCase):
         # 第二次被记录拦住，没有再向交易所发一次。
         self.assertEqual(self.submitted, 1)
 
+    async def test_a_definite_rejection_is_finished_with_the_reason(self):
+        from polymarket.errors import RequestRejectedError
+
+        async def reject(client, draft):
+            self.submitted += 1
+            raise RequestRejectedError(
+                "invalid amount for a marketable BUY order ($0.99), min size: 1",
+                status=400,
+            )
+
+        with patch.object(trading, "_submit", reject):
+            result = await trading.confirm({"id": "a" * 32})
+        self.assertFalse(result["ok"])
+        self.assertIn("min size: 1", result["message"])
+        # 交易所明确拒绝，这笔已有定论，不能当成结果不明锁住后续下单。
+        self.assertEqual(self.journal.unresolved(), [])
+        self.assertEqual(self.journal.get("a" * 32), result)
+
 
 if __name__ == "__main__":
     unittest.main()

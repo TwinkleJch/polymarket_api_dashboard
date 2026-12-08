@@ -39,6 +39,8 @@ function toggleTheme(): void {
     </router-link>
     <nav aria-label="主导航">
       <router-link v-for="[name, label] in NAV" :key="name" :to="'/' + name" active-class="active">{{ label }}</router-link>
+      <a href="https://polymarket.com" target="_blank" rel="noopener noreferrer">官网 ↗</a>
+      <a :href="'https://polymarket.com' + (session.locale === 'zh' ? '/zh' : '') + '?watchlist=true'" target="_blank" rel="noopener noreferrer">收藏 ↗</a>
     </nav>
     <div class="header-status">
       <router-link class="header-funds" to="/wallet" aria-label="资产组合、现金和可用现金">

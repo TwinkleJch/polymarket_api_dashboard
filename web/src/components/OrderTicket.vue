@@ -88,7 +88,9 @@ const sellable = computed(() => {
 });
 
 function fillFraction(fraction: number): void {
-  quantity.value = String(Number((sellable.value * fraction).toFixed(2)));
+  // 股数只允许 2 位小数，必须向下取。四舍五入会比实际持仓多出一截，
+  // 100% 卖出时后端按交易所余额校验就会报可卖股数不足。
+  quantity.value = String(Math.floor(sellable.value * fraction * 100) / 100);
 }
 
 const estimateValue = computed(() => {
@@ -161,7 +163,7 @@ watch(
   (current) => {
     if (!current || kind.value === "market" || priceEdited.value) return;
     const px = side.value === "BUY" ? current.bestAsk : current.bestBid;
-    if (px !== undefined && px !== null) price.value = String(Number((px * 100).toFixed(6)));
+    if (px !== undefined && px !== null) price.value = centsInput(px);
   },
 );
 
@@ -263,8 +265,13 @@ async function confirm(): Promise<void> {
   }
 }
 
+/** 盘口价转成价格框里的美分。浮点直接乘 100 会冒出 3.599999999 这种尾巴。 */
+function centsInput(value: number): string {
+  return String(Number((value * 100).toFixed(4)));
+}
+
 function fillPrice(value: number): void {
-  price.value = String(Number((value * 100).toFixed(6)));
+  price.value = centsInput(value);
   priceEdited.value = true;
 }
 

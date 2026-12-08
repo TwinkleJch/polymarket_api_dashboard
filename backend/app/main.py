@@ -4,6 +4,7 @@ import asyncio
 import secrets
 import time
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
@@ -12,7 +13,15 @@ from fastapi.staticfiles import StaticFiles
 from . import comments, discovery, trading
 from .journal import JournalUnavailable, OrderUnknown
 from .config import clear_settings_cache, get_settings
-from .normalize import activity, book as normalize_book, history as normalize_history, page, position, trade
+from .normalize import (
+    activity,
+    book as normalize_book,
+    history as normalize_history,
+    page,
+    position,
+    series_event,
+    trade,
+)
 from .stream import MarketStream
 from .upstream import close, get_json, post_json
 
@@ -119,8 +128,41 @@ async def event(request: Request) -> dict:
     return await get_json(f"{settings.gamma_url}/events/slug/{slug}", {"locale": locale_of(request)})
 
 
+@app.get("/api/series")
+async def series(request: Request) -> list:
+    """同一系列的不同到期日。上游不认 slug，只能用事件里带的数字 id。"""
+    series_id = request.query_params.get("id") or ""
+    if not series_id.isdigit() or len(series_id) > 12:
+        raise HTTPException(400, "系列标识无效")
+    settings = get_settings()
+    query = {
+        "series_id": series_id,
+        "order": "endDate",
+        "locale": locale_of(request),
+    }
+    # 票房、球赛这类系列能有几百场，按结束时间正序取一百条只会拿到最早的一批，
+    # 正在交易的和还没到期的一个都看不到。未结束的全部取；已结束的倒序取最近
+    # 几条给「过去」用，够翻看又不至于把整个系列拖下来。
+    open_raw, past_raw = await asyncio.gather(
+        get_json(f"{settings.gamma_url}/events", {**query, "closed": "false", "ascending": "true", "limit": 100}),
+        get_json(f"{settings.gamma_url}/events", {**query, "closed": "true", "ascending": "false", "limit": 12}),
+    )
+    rows = [
+        series_event(item)
+        for batch in (open_raw, past_raw)
+        if isinstance(batch, list)
+        for item in batch
+        if isinstance(item, dict)
+    ]
+    # 两批拼回来按结束时间正序，前端从左到右就是时间顺序。
+    rows.sort(key=lambda row: row.get("endDate") or "9999")
+    return rows
+
+
 @app.get("/api/market")
-async def market(request: Request) -> dict:
+async def market(request: Request) -> Any:
+    # 上游按 condition_ids 返回的是市场数组，不是单个对象。
+    # 标成 dict 会被响应校验拒掉，持仓和挂单就跳不进这个市场。
     condition = request.query_params.get("conditionId") or ""
     if len(condition) != 66 or not condition.startswith("0x"):
         raise HTTPException(400, "市场标识无效")
@@ -152,9 +194,11 @@ async def history(tokenId: str, interval: str = "1d") -> list:
     if interval not in {"1h", "6h", "1d", "1w", "1m", "max"}:
         raise HTTPException(400, "历史区间无效")
     settings = get_settings()
+    # 上游对 1w 和 1m 强制要求 fidelity（分钟），不传直接 400。其他区间不用。
+    fidelity = {"1w": 60, "1m": 240}.get(interval)
     raw = await get_json(
         f"{settings.clob_url}/prices-history",
-        {"market": tokenId, "interval": interval},
+        {"market": tokenId, "interval": interval, "fidelity": fidelity},
     )
     return normalize_history(raw)
 
@@ -235,8 +279,10 @@ async def trading_status() -> dict:
 
 
 @app.get("/api/trading/orders")
-async def trading_orders() -> list:
-    return await trading.orders()
+async def trading_orders(request: Request) -> list:
+    locale = locale_of(request)
+    # 跟持仓、成交一样走一次本地化，子市场才会显示「事件 · 子项」。
+    return await discovery.localize(await trading.orders(locale), locale)
 
 
 @app.get("/api/trading/result")
@@ -251,7 +297,7 @@ async def trading_result(id: str) -> JSONResponse:
 @app.post("/api/trading/{method}")
 async def trading_action(method: str, request: Request) -> dict:
     require_mutation(request)
-    if method not in {"connect", "preview", "confirm", "cancel", "acknowledge"}:
+    if method not in {"connect", "preview", "confirm", "cancel", "acknowledge", "redeem"}:
         raise HTTPException(404, "接口不存在")
     body = await request.json()
     try:
@@ -263,6 +309,8 @@ async def trading_action(method: str, request: Request) -> dict:
             return await trading.confirm(body)
         if method == "cancel":
             return await trading.cancel(body.get("ids") or [])
+        if method == "redeem":
+            return await trading.redeem()
         preview_id = body.get("id") if isinstance(body, dict) else None
         if not isinstance(preview_id, str):
             raise OrderUnknown("没有待核对的订单")
@@ -315,7 +363,9 @@ def dist_file(path: str) -> Path | None:
 async def frontend(path: str) -> FileResponse:
     built = dist_file(path)
     if built is not None:
-        return FileResponse(built)
+        # 文件名带哈希，但 index.html 不带。不禁掉缓存的话，构建后浏览器
+        # 还是拿着旧的 index.html，继续加载上一版的脚本。
+        return FileResponse(built, headers={"Cache-Control": "no-store"})
     name = STATIC_FILES.get("/" + path)
     if name is None:
         raise HTTPException(404, "页面不存在")

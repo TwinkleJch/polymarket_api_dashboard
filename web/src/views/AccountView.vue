@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 
-import { post } from "../api";
+import { api, post } from "../api";
 import DialogShell from "../components/DialogShell.vue";
 import PositionTable from "../components/PositionTable.vue";
 import OutcomeTag from "../components/OutcomeTag.vue";
@@ -9,17 +9,18 @@ import { cents, date, money, number, save } from "../format";
 import { usePolling } from "../polling";
 import { account, loadAccount, loadActivity, loadOrders, orderTitle } from "../stores/account";
 import { connectTrading, session, toast } from "../stores/session";
-import type { Order, TradingStatus } from "../types";
+import type { Market, Order, TradingStatus } from "../types";
+import { useRouter } from "vue-router";
 
 const orderColumns = [
-  { title: "市场 / 结果", key: "market", dataIndex: "market" },
-  { title: "方向", key: "side", dataIndex: "side", width: 80 },
-  { title: "价格", key: "price", dataIndex: "price", align: "right" as const, width: 100 },
-  { title: "数量 / 已成交", key: "size", dataIndex: "size", align: "right" as const, width: 150 },
-  { title: "类型", key: "orderType", dataIndex: "orderType", width: 80 },
-  { title: "下单时间", key: "createdAt", dataIndex: "createdAt", width: 120 },
-  { title: "失效时间", key: "expiresAt", dataIndex: "expiresAt", width: 120 },
-  { title: "操作", key: "action", dataIndex: "action", width: 80 },
+  { title: "市场", key: "market", dataIndex: "market" },
+  { title: "方向", key: "side", dataIndex: "side", width: 64 },
+  { title: "价格", key: "price", dataIndex: "price", width: 72 },
+  { title: "数量 / 已成交", key: "size", dataIndex: "size", width: 120 },
+  { title: "类型", key: "orderType", dataIndex: "orderType", width: 64 },
+  { title: "下单时间", key: "createdAt", dataIndex: "createdAt", width: 150 },
+  { title: "失效时间", key: "expiresAt", dataIndex: "expiresAt", width: 150 },
+  { title: "操作", key: "action", dataIndex: "action", width: 72 },
 ];
 
 const activityColumns = [
@@ -27,11 +28,12 @@ const activityColumns = [
   { title: "类型", key: "type", dataIndex: "type", width: 110 },
   { title: "市场", key: "title", dataIndex: "title" },
   { title: "结果", key: "outcome", width: 90 },
-  { title: "数量", key: "size", align: "right" as const, width: 120 },
-  { title: "均价", key: "price", align: "right" as const, width: 100 },
-  { title: "金额", key: "usdcSize", align: "right" as const, width: 120 },
+  { title: "数量", key: "size", width: 120 },
+  { title: "均价", key: "price", width: 100 },
+  { title: "金额", key: "usdcSize", width: 120 },
 ];
 
+const router = useRouter();
 const PAGE = 20;
 const page = ref(0);
 const history = ref<"activity" | "redeemable">("activity");
@@ -43,8 +45,18 @@ const cancelling = ref(false);
 const acknowledgeOpen = ref(false);
 const acknowledgeId = ref("");
 const acknowledgeError = ref("");
+const redeemOpen = ref(false);
+const redeemError = ref("");
+const redeeming = ref(false);
 
 const visible = computed(() => account.activity.filter((item) => item.type !== "YIELD"));
+
+/** 已结算但现价为 0 的是 -100%，赎回也拿不回钱，不显示。 */
+const redeemableShown = computed(() => account.redeemable.filter((position) => position.currentPrice > 0));
+const redeemableHidden = computed(() => account.redeemable.length - redeemableShown.value.length);
+const redeemValue = computed(() =>
+  redeemableShown.value.reduce((total, position) => total + Number(position.currentValue ?? 0), 0),
+);
 const pages = computed(() => Math.max(1, Math.ceil(visible.value.length / PAGE)));
 const slice = computed(() => visible.value.slice(page.value * PAGE, (page.value + 1) * PAGE));
 
@@ -74,6 +86,20 @@ function refresh(): void {
   });
 }
 
+async function openOrder(order: Order): Promise<void> {
+  try {
+    const markets = await api<Market[]>("/api/market?conditionId=" + encodeURIComponent(order.conditionId));
+    const market = Array.isArray(markets) ? markets[0] : undefined;
+    const slug = market?.events?.[0]?.slug;
+    if (slug && market) {
+      const params = new URLSearchParams({ market: market.id, token: order.tokenId });
+      await router.push("/event/" + encodeURIComponent(slug) + "?" + params);
+    } else toast("这个挂单缺少事件关联，请按市场名称搜索");
+  } catch (error) {
+    toast(error instanceof Error ? error.message : String(error));
+  }
+}
+
 function askCancel(orders: Order[]): void {
   if (!orders.length) {
     toast("没有可撤销的挂单");
@@ -101,6 +127,42 @@ async function confirmCancel(): Promise<void> {
     cancelError.value = error instanceof Error ? error.message : String(error);
   } finally {
     cancelling.value = false;
+  }
+}
+
+function askRedeem(): void {
+  if (!session.trading?.connected) {
+    toast("连接交易账户后才能赎回");
+    return;
+  }
+  redeemError.value = "";
+  redeemOpen.value = true;
+}
+
+async function confirmRedeem(): Promise<void> {
+  redeeming.value = true;
+  redeemError.value = "";
+  try {
+    // 每个市场一笔链上交易，确认要几十秒，给足时间。
+    const result = await post<{ redeemed: { conditionId: string }[]; failed: string | null; error: string | null }>(
+      "redeem",
+      {},
+      600000,
+    );
+    const count = result.redeemed.length;
+    if (result.failed) {
+      redeemError.value = "已赎回 " + count + " 个市场，其余失败：" + (result.error ?? "");
+      refresh();
+      return;
+    }
+    toast("已赎回 " + count + " 个市场");
+    redeemOpen.value = false;
+    void connectTrading(false).catch(() => undefined);
+    refresh();
+  } catch (error) {
+    redeemError.value = error instanceof Error ? error.message : String(error);
+  } finally {
+    redeeming.value = false;
   }
 }
 
@@ -176,7 +238,7 @@ usePolling(30000, () => true, () => void loadAccount());
           <template v-if="column.key === 'market'">
             <span class="position-market">
               <OutcomeTag :outcome="record.outcome" />
-              <span>{{ orderTitle(record) || "—" }}</span>
+              <a href="#order" @click.prevent="openOrder(record)">{{ orderTitle(record) || "—" }}</a>
             </span>
           </template>
           <template v-else-if="column.key === 'side'">
@@ -214,11 +276,17 @@ usePolling(30000, () => true, () => void loadAccount());
       <div class="sub-tabs" role="group" aria-label="历史记录">
         <button type="button" :class="{ selected: history === 'activity' }" @click="history = 'activity'">账户活动</button>
         <button type="button" :class="{ selected: history === 'redeemable' }" @click="history = 'redeemable'">
-          已结算未赎回 {{ account.redeemable.length }}
+          已结算未赎回 {{ redeemableShown.length }}
         </button>
       </div>
       <div v-if="history === 'redeemable'">
-        <PositionTable :positions="account.redeemable" :error="account.error" />
+        <div class="pane-title">
+          <span class="muted">
+            {{ redeemableHidden ? "已隐藏 " + redeemableHidden + " 个结算价为 0 的持仓" : "结算价为 0 的持仓不在此列" }}
+          </span>
+          <button class="quiet" :disabled="!redeemableShown.length" @click="askRedeem">全部赎回</button>
+        </div>
+        <PositionTable :positions="redeemableShown" :error="account.error" empty-text="没有可赎回的持仓" />
       </div>
       <div v-else>
         <div v-if="account.activityError" class="error">{{ account.activityError }}</div>
@@ -253,6 +321,18 @@ usePolling(30000, () => true, () => void loadAccount());
       <div class="dialog-actions">
         <button :disabled="cancelling" @click="cancelOpen = false">返回</button>
         <button class="primary" :disabled="cancelling" @click="confirmCancel">确认撤销 {{ cancelTargets.length }} 笔</button>
+      </div>
+    </DialogShell>
+
+    <DialogShell v-model:open="redeemOpen" title="全部赎回">
+      <p>赎回列表中的 {{ redeemableShown.length }} 个持仓，预计到账 {{ money(redeemValue) }}。每个市场单独提交一笔链上交易，需要等待确认。</p>
+      <p class="inline-note">结算价为 0 的持仓不赎回。赎回按市场结清，同一市场的其他结果会一并处理。</p>
+      <p v-if="redeemError" class="error">{{ redeemError }}</p>
+      <div class="dialog-actions">
+        <button :disabled="redeeming" @click="redeemOpen = false">返回</button>
+        <button class="primary" :disabled="redeeming" @click="confirmRedeem">
+          {{ redeeming ? "赎回中，请稍候" : "确认赎回" }}
+        </button>
       </div>
     </DialogShell>
 

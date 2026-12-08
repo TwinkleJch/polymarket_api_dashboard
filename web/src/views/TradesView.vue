@@ -3,6 +3,7 @@ import { ref } from "vue";
 
 import OutcomeTag from "../components/OutcomeTag.vue";
 import { cents, date, number } from "../format";
+import { session } from "../stores/session";
 import { usePolling } from "../polling";
 import { account, loadTrades } from "../stores/account";
 
@@ -14,12 +15,16 @@ const tradeColumns = [
   { title: "市场", key: "title", dataIndex: "title" },
   { title: "结果", key: "outcome", width: 90 },
   { title: "方向", key: "side", width: 80 },
-  { title: "价格", key: "price", align: "right" as const, width: 100 },
-  { title: "数量", key: "size", align: "right" as const, width: 120 },
+  { title: "价格", key: "price", width: 100 },
+  { title: "数量", key: "size", width: 120 },
 ];
 
 function tradeKey(record: { timestamp: number; conditionId?: string; price: number; size: number }): string {
   return (record.conditionId ?? "") + "|" + record.timestamp + "|" + record.price + "|" + record.size;
+}
+
+function officialUrl(slug: string | undefined): string {
+  return "https://polymarket.com" + (session.locale === "zh" ? "/zh/event/" : "/event/") + encodeURIComponent(slug ?? "");
 }
 
 function refresh(): void {
@@ -61,6 +66,10 @@ usePolling(10000, () => !browsing.value, () => void loadTrades(true));
     >
       <template #bodyCell="{ column, record }">
         <template v-if="column.key === 'time'">{{ date(record.timestamp) }}</template>
+        <template v-else-if="column.key === 'title'">
+          <a v-if="record.eventSlug" :href="officialUrl(record.eventSlug)" target="_blank" rel="noopener noreferrer">{{ record.title }}</a>
+          <span v-else>{{ record.title }}</span>
+        </template>
         <template v-else-if="column.key === 'outcome'"><OutcomeTag :outcome="record.outcome" /></template>
         <template v-else-if="column.key === 'side'">
           <span :class="record.side === 'BUY' ? 'up' : 'down'">{{ record.side === "BUY" ? "买入" : "卖出" }}</span>

@@ -3,7 +3,6 @@
 import re
 import time
 from typing import Any
-from urllib.parse import urlencode
 
 from .config import get_settings
 from .upstream import get_json
@@ -138,14 +137,29 @@ def discovery_params(query: dict[str, str]) -> list[tuple[str, str]]:
 
 async def events(query: dict[str, str]) -> dict[str, Any]:
     settings = get_settings()
+    # 参数交给 httpx 编码。自己拼好的 URL 会被 gamma 当成没带筛选条件，
+    # 返回整页无关事件（顺带把 order、tag 一起丢掉），异常再被吞掉就静默失效。
     result = await get_json(
-        settings.gamma_url + "/events/keyset?" + urlencode(discovery_params(query))
+        settings.gamma_url + "/events/keyset", merge_params(discovery_params(query))
     )
     return {
         "events": result.get("events") or [],
         "hasMore": bool(result.get("next_cursor")),
         "nextCursor": result.get("next_cursor"),
     }
+
+
+def merge_params(pairs: list[tuple[str, str]]) -> dict[str, Any]:
+    """重复的键合成列表，httpx 会把列表展开成重复参数。gamma 认重复参数。"""
+    merged: dict[str, Any] = {}
+    for key, value in pairs:
+        if key not in merged:
+            merged[key] = value
+        elif isinstance(merged[key], list):
+            merged[key].append(value)
+        else:
+            merged[key] = [merged[key], value]
+    return merged
 
 
 async def localize(rows: list[dict[str, Any]], locale: str) -> list[dict[str, Any]]:
@@ -156,14 +170,33 @@ async def localize(rows: list[dict[str, Any]], locale: str) -> list[dict[str, An
     found: dict[str, dict[str, Any]] = {}
     settings = get_settings()
     for start in range(0, len(slugs), 20):
-        batch = slugs[start : start + 20]
-        params = [("locale", locale), ("limit", "50")] + [("slug", slug) for slug in batch]
+        # 参数交给 httpx 编码。自己拼好的 URL 会被 gamma 当成没带筛选条件，
+        # 返回整页无关事件，异常再被下面的 except 吞掉，本地化就静默失效了。
+        params: dict[str, Any] = {"locale": locale, "limit": 50, "slug": slugs[start : start + 20]}
         try:
-            result = await get_json(settings.gamma_url + "/events/keyset?" + urlencode(params))
+            result = await get_json(settings.gamma_url + "/events/keyset", params)
         except Exception:
             continue
         for event in result.get("events") or []:
             found[event.get("slug", "")] = event
+    # 短周期盘的成交记录不带事件地址，按 conditionId 反查补上，
+    # 否则成交流水里这些市场点不开官网。
+    missing = list({row["conditionId"] for row in rows if not row.get("eventSlug") and row.get("conditionId")})
+    by_condition: dict[str, str] = {}
+    for start in range(0, len(missing), 20):
+        params = {"locale": locale, "limit": 50, "condition_ids": missing[start : start + 20]}
+        try:
+            result = await get_json(settings.gamma_url + "/markets", params)
+        except Exception:
+            continue
+        for market in result if isinstance(result, list) else []:
+            slug = next((item.get("slug") for item in market.get("events") or [] if item.get("slug")), "")
+            if slug:
+                by_condition[market.get("conditionId", "")] = slug
+    for row in rows:
+        if not row.get("eventSlug"):
+            row["eventSlug"] = by_condition.get(row.get("conditionId") or "", "")
+
     localized = []
     for row in rows:
         event = found.get(row.get("eventSlug") or "")
