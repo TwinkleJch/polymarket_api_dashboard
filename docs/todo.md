@@ -61,6 +61,16 @@
 - `/api/health`、`/api/config` 的返回结构
 - `/api/deposit-qr` 在没有配置地址时返回 404
 
+### README 截图
+
+README 目前没有截图。公开仓库第一眼靠它，要补 2–3 张：
+
+- 详情页：盘口、走势、下单面板同屏，这是这个工具的核心界面
+- 持仓与挂单页：成本、市值、盈亏、批量撤单
+- 首页或钱包页，二选一
+
+注意：截图不能带真实持仓和钱包地址。要么用一份只有演示数据的本地配置跑起来截，要么截图后打码。
+
 ### 依赖与工具
 
 - `pytest` 不在 `backend/requirements.txt` 里，README 却让人跑 `pytest tests`。加 `requirements-dev.txt`（pytest、playwright）
