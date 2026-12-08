@@ -7,7 +7,7 @@ import type { TradingStatus } from "../types";
 export const session = reactive({
   locale: (readSaved("poly:locale", "zh") as string) === "en" ? "en" : "zh",
   theme: (readSaved("poly:theme:v2", "light") as string) === "dark" ? "dark" : "light",
-  config: { walletAddress: null as string | null, csrfToken: "" },
+  config: { walletAddress: null as string | null, csrfToken: "", bnbQrAddress: null as string | null },
   trading: null as TradingStatus | null,
   portfolio: null as number | null,
   cash: null as number | null,

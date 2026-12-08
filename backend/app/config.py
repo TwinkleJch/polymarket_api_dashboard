@@ -2,6 +2,7 @@
 
 import re
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -9,14 +10,13 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 ADDRESS = re.compile(r"^0x[0-9a-fA-F]{40}$")
 PRIVATE_KEY = re.compile(r"^0x[0-9a-fA-F]{64}$")
 
+# 仓库根目录。用文件位置算，不依赖工作目录，也不依赖目录名。
+ROOT = Path(__file__).resolve().parents[2]
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        # 这是只运行的旧版本，配置文件留在重写那份里，不复制密钥。
-        env_file=(
-            "../../polymarket-tool/.env",
-            "../../polymarket-tool/.env.trading",
-        ),
+        env_file=(ROOT / ".env", ROOT / ".env.trading"),
         extra="ignore",
     )
 
@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     polymarket_builder_passphrase: str = ""
     polymarket_enable_trading: bool = False
     polymarket_https_proxy: str = ""
+    # 充值时显示本地二维码的地址。留空则不显示二维码。只认本机 .env。
+    polymarket_bnb_qr_address: str = ""
     host: str = "127.0.0.1"
     port: int = 3000
 
@@ -42,6 +44,13 @@ class Settings(BaseSettings):
     def check_wallet(cls, value: str) -> str:
         if value and not ADDRESS.fullmatch(value):
             raise ValueError("POLYMARKET_WALLET_ADDRESS 不是合法的 EVM 地址")
+        return value
+
+    @field_validator("polymarket_bnb_qr_address")
+    @classmethod
+    def check_qr_address(cls, value: str) -> str:
+        if value and not ADDRESS.fullmatch(value):
+            raise ValueError("POLYMARKET_BNB_QR_ADDRESS 不是合法的 EVM 地址")
         return value
 
     @field_validator("polymarket_signer_private_key")

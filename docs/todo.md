@@ -38,3 +38,40 @@
 - 一个用户和一个 Polymarket 账户是什么关系：用户自己填自己的钱包和私钥，还是平台统一分配。
 - 私钥存在哪里，以什么形式存。
 - 订单、持仓这些记录存在哪里。现在全部向上游实时读，没有数据库。
+
+## 公开仓库前要补的工程项
+
+以下是审计出来的缺口，功能不受影响，但公开后会被人问。按价值排序。
+
+### CI
+
+现在 `.github/` 不存在，36 个后端用例和 `vue-tsc` 只在本地手动跑。要加一条 workflow：
+
+- `backend`：Python 3.11，`pip install -r requirements.txt pytest`，工作目录 `backend`，跑 `python -m pytest tests`
+- `web`：Node 22，`npm ci`，`npm run build`（含 `vue-tsc --noEmit`）
+- 两个 job 并行即可，不需要缓存也行
+
+### 接口级测试
+
+`backend/tests` 现有 4 个文件 36 例，全部在纯函数层，`TestClient` 零使用。`main.py` 的 20 个路由、同源校验、静态目录穿越防护、WebSocket 订阅都没有自动化覆盖。至少要补：
+
+- 写操作缺 `X-Terminal-Token` 或 `Origin` 不符时返回 403
+- `require_same_origin` 对 `Origin` 为空、为 `https://` 的判定
+- `dist_file()` 对 `../` 和符号链接的处理，越界一律 404
+- `/api/health`、`/api/config` 的返回结构
+- `/api/deposit-qr` 在没有配置地址时返回 404
+
+### 依赖与工具
+
+- `pytest` 不在 `backend/requirements.txt` 里，README 却让人跑 `pytest tests`。加 `requirements-dev.txt`（pytest、playwright）
+- 没有 `pyproject.toml`，Python 版本和 `requires-python` 无处声明
+- 没有 ruff 或 black 配置，Python 部分没有格式检查
+- `.env.example` 里的 `POLYMARKET_SYSTEM_PROXY` 已不对应当前 `Settings`，`extra="ignore"` 吞掉了，属遗留项
+
+### 代码里的死代码
+
+- `main.py` 的 `_watch_config()` 用相对路径 `Path(".env")`，工作目录是 `backend/`，永远找不到文件，从未生效；`config.py` 缓存也不会因此清掉
+- `main.py` 的 `_gather()` 只是 `asyncio.gather` 的一层无意义包装
+- `config.py` 的 `polymarket_geocheck`、`host`、`port` 无人使用；`port` 默认 3000 与实际监听 3100 不一致
+- `main.py` 仍用 `@app.on_event("startup"/"shutdown")`，FastAPI 0.119 已推荐 lifespan
+

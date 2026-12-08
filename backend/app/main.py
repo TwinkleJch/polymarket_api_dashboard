@@ -26,6 +26,8 @@ from .stream import MarketStream
 from .upstream import close, get_json, post_json
 
 WEB_DIR = Path(__file__).resolve().parents[2] / "src" / "web"
+# 本机充值二维码，不入库。
+DEPOSIT_QR = Path(__file__).resolve().parents[2] / ".local" / "deposit-bnb.png"
 # Vue 构建产物。存在时优先用它，找不到再退回下面的白名单。
 DIST_DIR = Path(__file__).resolve().parents[2] / "web" / "dist"
 STATIC_FILES = {
@@ -95,7 +97,22 @@ async def health() -> dict:
 @app.get("/api/config")
 async def config() -> dict:
     settings = get_settings()
-    return {"walletAddress": settings.polymarket_wallet_address or None, "csrfToken": token}
+    return {
+        "walletAddress": settings.polymarket_wallet_address or None,
+        "csrfToken": token,
+        "bnbQrAddress": settings.polymarket_bnb_qr_address or None,
+    }
+
+
+@app.get("/api/deposit-qr")
+async def deposit_qr() -> FileResponse:
+    """本机充值二维码。图片不随仓库分发，没有配置地址或没有图片时返回 404。"""
+    settings = get_settings()
+    if not settings.polymarket_bnb_qr_address:
+        raise HTTPException(404, "没有配置充值二维码")
+    if not DEPOSIT_QR.is_file():
+        raise HTTPException(404, "没有找到二维码图片")
+    return FileResponse(DEPOSIT_QR, media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/categories")

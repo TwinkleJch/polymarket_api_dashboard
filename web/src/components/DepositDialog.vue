@@ -2,20 +2,25 @@
 import { computed } from "vue";
 
 import { number } from "../format";
-import { toast } from "../stores/session";
+import { session, toast } from "../stores/session";
 import { wallet } from "../stores/wallet";
 import DialogShell from "./DialogShell.vue";
 
 const open = defineModel<boolean>("open", { required: true });
 
-const BNB_DEPOSIT_QR = "0x0000000000000000000000000000000000000000";
 const BNB_CHAIN_ID = "56";
+// 用绑定写法传图片地址。模板里的静态 src 会被 Vite 当资源解析，/api 开头的路径会构建失败。
+const QR_SRC = "/api/deposit-qr";
 
 const tokens = computed(() => wallet.assets.filter((asset) => asset.chainId === BNB_CHAIN_ID && asset.token.symbol === "USDT"));
 
 const minimum = computed(() => tokens.value.reduce((min, asset) => Math.min(min, asset.minCheckoutUsd), Infinity));
 
-const showQr = computed(() => wallet.address.toLowerCase() === BNB_DEPOSIT_QR.toLowerCase());
+// 二维码只在本机配置了对应地址、且当前钱包就是那个地址时才显示。图片走本机接口。
+const showQr = computed(() => {
+  const configured = session.config.bnbQrAddress;
+  return Boolean(configured) && wallet.address.toLowerCase() === configured!.toLowerCase();
+});
 
 async function copy(): Promise<void> {
   try {
@@ -38,7 +43,7 @@ async function copy(): Promise<void> {
       <code :title="wallet.address">{{ wallet.address || "没有拿到收款地址" }}</code>
       <button :disabled="!wallet.address" @click="copy">复制</button>
     </div>
-    <img v-if="showQr" class="deposit-qr" src="/deposit-bnb.png" alt="BNB 收款地址二维码" width="196" height="196" />
+    <img v-if="showQr" class="deposit-qr" :src="QR_SRC" alt="BNB 收款地址二维码" width="196" height="196" />
     <p v-if="!tokens.length" class="error">当前没有查到 BNB 链上受支持的 USDT，先不要转账。</p>
   </DialogShell>
 </template>

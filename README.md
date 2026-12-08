@@ -28,7 +28,7 @@ npm run dev
 两个文件都放在本目录，都已被 Git 忽略：
 
 - `.env`：`POLYMARKET_WALLET_ADDRESS`，看盘和查持仓用的钱包地址。不填也能看公开行情。
-- `.env.trading`：已获授权的 Session Key 私钥，以及可选的 Builder 三项凭证。`POLYMARKET_ENABLE_TRADING` 改为 `1` 才允许下单。
+- `.env.trading`：从 Magic 取回的邮箱钱包私钥（订单签名器），以及可选的 Builder 三项凭证。`POLYMARKET_ENABLE_TRADING` 改为 `1` 才允许下单。
 
 `configure-trading-key.bat` 从剪贴板读取私钥并校验格式。配置中已有交易开关时，脚本保留原值，缺少开关时才写入 `0`。密钥只保存在本机配置文件中。
 
@@ -41,18 +41,19 @@ npm run dev
 - 钱包：现金、持仓、出入金和跨链费用。充值只申请收款地址并查询到账，不签名、不广播。
 - 文档：手续费、密钥、钱包、下单和记录的使用说明。
 
-功能的完整说明见仓库上一级的 `项目说明.md`。
+界面里「文档」页有一份接口与费用说明，随应用一起提供。交易设计与数据来源见 `docs/`，其中 `docs/archive/` 是已撤销方案的历史记录（邮箱登录调研、服务器迁移），不代表当前实现。
 
 ## 交易
 
-当前接入方式是用户已有获授权的 Session Key。邮箱登录没有可导出的私钥，只能走这条路。
+当前接入方式是从 Magic 取回的邮箱账户私钥。本账户是旧版 Proxy Wallet（实测 `walletType=1`，签名类型 `signature_type=1`），**不涉及 Session Key，也不需要 Builder 审批**。
 
-1. 在 `.env` 里设置看盘钱包 `POLYMARKET_WALLET_ADDRESS`。
-2. 复制 `.env.trading.example` 为 `.env.trading`，只在本机填写已授权的签单私钥。
-3. `.env.trading` 的钱包若填写，必须与 `.env` 相同。把 `POLYMARKET_ENABLE_TRADING` 改为 `1`。改完需要重启后端。
-4. 点击右上角账户设置里的「检查并连接」，查看上次检查时的现金余额、可用余额和挂单数。每笔订单仍须先预览，再确认提交。
+1. 在 `.env` 里设置看盘钱包 `POLYMARKET_WALLET_ADDRESS`，填 Polymarket 个人菜单里显示的账户钱包地址，也就是 Proxy Wallet。
+2. 打开 <https://reveal.magic.link/polymarket>，用登录 Polymarket 的同一个邮箱或 Google 账户登录，页面直接显示 Magic Wallet Private Key。依据是官方归档示例 [magic-proxy-builder-example](https://github.com/Polymarket/magic-proxy-builder-example) 的 README。
+3. 双击 `configure-trading-key.bat`：先把私钥复制到剪贴板（要带 `0x`），按提示只敲回车，脚本从剪贴板读取、校验格式并写入 `.env.trading` 的 `POLYMARKET_SIGNER_PRIVATE_KEY`。
+4. `.env.trading` 的钱包若填写，必须与 `.env` 相同。把 `POLYMARKET_ENABLE_TRADING` 改为 `1`。改完需要重启后端。
+5. 点击右上角账户设置里的「检查并连接」，查看上次检查时的现金余额、可用余额和挂单数。每笔订单仍须先预览，再确认提交。
 
-使用已获授权的 Session Key 签单无需再次申请 Builder 凭证。Builder 凭证用于 Builder 请求鉴权，订单仍由签名器签署。Session Key 注册、钱包部署和链上授权在终端外完成。
+订单由这把 Magic 私钥按 `signature_type=1` 签署，`maker` 是 Proxy Wallet，`signer` 是私钥对应的地址。Builder 三项只做 Builder／Relayer 请求鉴权，Relayer API Key 只提交免 gas 链上交易，两者都不能签单，留空也能下单。
 
 订单支持：
 
@@ -102,4 +103,4 @@ npm run build
 - `backend/tests`：评论、交易预览和订单记录的测试。
 - `docs`：需求、交易设计、数据来源和测试记录。
 
-需求范围见 [docs/terminal-requirements.md](docs/terminal-requirements.md)。[docs/trading-design.md](docs/trading-design.md) 是早期研究，接口细节以当前实现和 SDK 类型为准。
+需求范围见 [docs/terminal-requirements.md](docs/terminal-requirements.md)。[docs/trading-design.md](docs/trading-design.md) 是早期研究，接口细节以当前实现和 SDK 类型为准。后续计划与开源前待补的工程项见 [docs/todo.md](docs/todo.md)。

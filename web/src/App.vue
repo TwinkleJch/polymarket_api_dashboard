@@ -41,7 +41,7 @@ const STATUS: Record<string, string> = {
 onMounted(async () => {
   document.documentElement.dataset.theme = session.theme;
   try {
-    session.config = await api<{ walletAddress: string | null; csrfToken: string }>("/api/config");
+    session.config = await api<{ walletAddress: string | null; csrfToken: string; bnbQrAddress: string | null }>("/api/config");
   } catch (error) {
     toast(error instanceof Error ? error.message : String(error));
   }
